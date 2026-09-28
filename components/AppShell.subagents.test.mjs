@@ -53,6 +53,14 @@ test("subagent selection preserves a direct route back to the primary session", 
   assert.match(source, /handleSelectSession\(rootSessionId \? \{ \.\.\.session, rootSessionId \} : session\);\s*\}\);\s*closeTopPanel\(\);/);
 });
 
+test("the return breadcrumb stays above the transcript without making main scrollable", async () => {
+  const shell = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
+  const sessions = await readFile(new URL("./SubagentSessions.tsx", import.meta.url), "utf8");
+  assert.match(shell, /<main id="conversation"[^>]*display: "flex", flexDirection: "column", overflow: "hidden"/);
+  assert.match(shell, /<SessionBreadcrumb[\s\S]*?<div className="relative min-h-0 flex-1">\s*<ChatWindow/);
+  assert.match(sessions, /flexWrap: "wrap",\s*flexShrink: 0,/);
+});
+
 test("the breadcrumb call site seeds the chain with the real root session id", async () => {
   const source = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
   assert.match(source, /items=\{subagents\.data \? buildBreadcrumbItems\(\s*subagents\.data\.nodes,\s*selectedSession\.id,\s*selectedRootId \?\? "",/);

@@ -2271,7 +2271,7 @@ export function AppShell() {
         </div>
 
         {/* Chat content */}
-        <main id="conversation" className="app-center-column" tabIndex={-1} style={{ flex: 1, overflow: "hidden", position: "relative" }}>
+        <main id="conversation" className="app-center-column" tabIndex={-1} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", position: "relative" }}>
           {showChat ? (
             <>
               {childSelected && selectedSession ? (
@@ -2286,6 +2286,7 @@ export function AppShell() {
                   onReturnToRoot={handleReturnToMainAgent}
                 />
               ) : null}
+              <div className="relative min-h-0 flex-1">
               <ChatWindow
               key={sessionKey}
               session={selectedSession}
@@ -2338,6 +2339,7 @@ export function AppShell() {
                 })(),
               } : undefined}
             />
+              </div>
             </>
           ) : initialCwdStatus === "validating" ? (
             <div
