@@ -124,7 +124,7 @@ export function SubagentTree({
 }) {
   const { t } = useI18n();
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
-  const [focusIndex, setFocusIndex] = useState(0);
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
   const rowRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -135,10 +135,18 @@ export function SubagentTree({
     return map;
   }, [visibleRows]);
 
-  // Keep the roving focus index inside the visible list.
+  // Track the focused node by identity: new subagents prepend to the list, so
+  // retaining a numeric index would move keyboard focus to a different run.
+  const firstFocusableIndex = nextFocusableIndex(visibleRows, 0, 1);
+  const focusIndex = focusedNodeId === null ? firstFocusableIndex : (indexById.get(focusedNodeId) ?? firstFocusableIndex);
+  const setFocusIndex = useCallback((index: number) => {
+    setFocusedNodeId(visibleRows[index] ? nodeId(visibleRows[index].node) : null);
+  }, [visibleRows]);
   useEffect(() => {
-    setFocusIndex((current) => Math.min(current, Math.max(0, visibleRows.length - 1)));
-  }, [visibleRows.length]);
+    if (focusedNodeId !== null && !indexById.has(focusedNodeId)) {
+      setFocusIndex(nextFocusableIndex(visibleRows, 0, 1));
+    }
+  }, [focusedNodeId, indexById, setFocusIndex, visibleRows]);
 
   // Focus the first focusable row once when the tree opens as an interactive
   // panel. The desktop card is passive: it must never steal focus from the
@@ -148,12 +156,12 @@ export function SubagentTree({
   const focusedOnceRef = useRef(false);
   useEffect(() => {
     if (!initialFocus || focusedOnceRef.current || visibleRows.length === 0) return;
-    focusedOnceRef.current = true;
     const first = nextFocusableIndex(visibleRows, 0, 1);
     if (first === -1) return;
+    focusedOnceRef.current = true;
     setFocusIndex(first);
     rowRefs.current[first]?.focus({ preventScroll: true });
-  }, [initialFocus, visibleRows]);
+  }, [initialFocus, visibleRows, setFocusIndex]);
 
   useEffect(() => {
     // Restore roving focus only while the tree itself already holds focus
@@ -171,7 +179,7 @@ export function SubagentTree({
     if (fallback !== -1 && fallback !== focusIndex) {
       setFocusIndex(fallback);
     }
-  }, [visibleRows, focusIndex]);
+  }, [visibleRows, focusIndex, setFocusIndex]);
 
   const toggle = useCallback((id: string) => {
     setCollapsed((previous) => {
@@ -249,7 +257,10 @@ export function SubagentTree({
       case "ArrowRight":
         event.preventDefault();
         if (hasChildren && isCollapsed) toggle(id);
-        else if (hasChildren && !isCollapsed && index + 1 < visibleRows.length) setFocusIndex(index + 1);
+        else if (hasChildren && !isCollapsed && index + 1 < visibleRows.length) {
+          const next = nextFocusableIndex(visibleRows, index + 1, 1);
+          if (next !== -1 && visibleRows[next].meta.parentId === id) setFocusIndex(next);
+        }
         break;
       case "ArrowLeft":
         event.preventDefault();
@@ -264,7 +275,7 @@ export function SubagentTree({
         if (current.sessionId !== null) callbacks.onSelect(current);
         break;
     }
-  }, [visibleRows, indexById, focusIndex, collapsed, toggle, callbacks]);
+  }, [visibleRows, indexById, focusIndex, collapsed, toggle, callbacks, setFocusIndex]);
 
   const activity = (node: SubagentTreeNode): string => {
     if (node.activity) return node.activity;
@@ -324,6 +335,7 @@ export function SubagentTree({
             aria-label={accessibleDetail}
             data-subagent-card-row="true"
             data-subagent-session-id={node.sessionId ?? undefined}
+            onFocus={() => { if (!disabled) setFocusIndex(index); }}
             onClick={() => { if (!disabled) { setFocusIndex(index); callbacks.onSelect(node); } }}
           >
             <span aria-hidden="true" className="subagent-state-dot" data-subagent-state={node.state} />
@@ -347,7 +359,8 @@ export function SubagentTree({
   const renderSiblingList = (rows: TreeRow[], start: number): { content: ReactNode[]; next: number } => {
     const content: ReactNode[] = [];
     let i = start;
-    while (i < rows.length) {
+    const depth = rows[start]?.meta.depth;
+    while (i < rows.length && rows[i].meta.depth === depth) {
       const { node } = rows[i];
       const expanded = node.children.length > 0 && !collapsed.has(nodeId(node));
       let nested: ReactNode = null;
@@ -577,6 +590,7 @@ export function SessionBreadcrumb({
         alignItems: "center",
         gap: 4,
         flexWrap: "wrap",
+        flexShrink: 0,
         padding: "6px 16px",
         borderBottom: "1px solid var(--border)",
         background: "var(--bg-panel)",

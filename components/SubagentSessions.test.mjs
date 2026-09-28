@@ -110,6 +110,21 @@ test("tree exposes semantic group nesting with positional ARIA and real disclosu
   assert.match(html, /role="group"/);
   assert.match(html, /aria-posinset="1"/);
   assert.match(html, /aria-setsize="2"/);
+  // A later top-level sibling must sit outside the expanded first node's group.
+  const enclosingTreeItems = (sessionId) => {
+    const offset = html.indexOf(`data-subagent-session-id="${sessionId}"`);
+    assert.ok(offset >= 0);
+    const stack = [];
+    for (const [tag] of html.slice(0, offset).matchAll(/<\/?div\b[^>]*>/g)) {
+      if (tag.startsWith("</")) stack.pop();
+      else stack.push(tag);
+    }
+    return stack.filter((tag) => tag.includes('role="treeitem"')).length;
+  };
+  assert.equal(enclosingTreeItems("child"), 1);
+  assert.equal(enclosingTreeItems("grand"), 2);
+  assert.equal(enclosingTreeItems("great"), 3);
+  assert.equal(enclosingTreeItems("other"), 1);
   // Every disclosure is a real labeled button; the fake presentation span is gone.
   assert.match(html, /aria-label="Collapse"/);
   assert.doesNotMatch(html, /role="presentation"/);
@@ -155,6 +170,15 @@ test("tree source: focus restore is guarded so refreshes never steal the compose
   assert.match(source, /initialFocus = false/);
   assert.match(source, /focusedOnceRef\.current \|\| visibleRows\.length === 0/);
   assert.match(source, /if \(!initialFocus \|\| focusedOnceRef\.current/);
+});
+
+test("tree source: roving focus follows the node when a new sibling is prepended", () => {
+  const source = readFileSync(new URL("./SubagentSessions.tsx", import.meta.url), "utf8");
+  assert.match(source, /focusedNodeId === null \? firstFocusableIndex : \(indexById\.get\(focusedNodeId\) \?\? firstFocusableIndex\)/);
+  assert.match(source, /setFocusedNodeId\(visibleRows\[index\] \? nodeId\(visibleRows\[index\]\.node\) : null\)/);
+  assert.match(source, /onFocus=\{\(\) => \{ if \(!disabled\) setFocusIndex\(index\); \}\}/);
+  assert.match(source, /if \(first === -1\) return;\s*focusedOnceRef\.current = true;/);
+  assert.match(source, /const next = nextFocusableIndex\(visibleRows, index \+ 1, 1\);\s*if \(next !== -1 && visibleRows\[next\]\.meta\.parentId === id\)/);
 });
 
 test("tree source: clicking a row keeps the roving index in sync", () => {

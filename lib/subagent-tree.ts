@@ -368,37 +368,64 @@ export function buildSubagentTree(input: {
     topLevelPlaceholders.push(node);
   }
 
-  const sortKey = (node: SubagentTreeNode): [number, number, string, number] => {
+  // Newest-first sibling ordering, applied once after placeholders (nested
+  // included) are attached so every sibling level — top level, durable
+  // parents' children, placeholder parents' children — is ordered on one pass
+  // and the parent-child hierarchy is only reordered within each level.
+  //
+  // Both timestamps live on the same wall-clock axis: durable nodes sort by
+  // session.created (the timestamp that survives restarts), placeholders by
+  // their run's startedAt. When a placeholder's durable session appears,
+  // created ≈ startedAt, so the node keeps its position instead of jumping
+  // between a sentinel extreme and a real time. runId then index break ties
+  // deterministically, so equal-time siblings never shuffle between polls.
+  const newestFirstKey = (node: SubagentTreeNode): [number, string, number] => {
     const session = node.sessionId ? durableBySessionId.get(node.sessionId)?.session : undefined;
-    const created = session ? Date.parse(session.created) : Number.MAX_SAFE_INTEGER;
-    const started = node.startedAt ?? Number.MAX_SAFE_INTEGER;
-    return [created, started, node.runId, node.index ?? -1];
+    if (session) {
+      const created = Date.parse(session.created);
+      if (Number.isFinite(created)) return [created, node.runId, node.index ?? -1];
+      // Corrupt/missing durable timestamp: fall back to the live start before
+      // sinking the node to the oldest extreme.
+      const started = node.startedAt;
+      if (started !== undefined && Number.isFinite(started)) {
+        return [started, node.runId, node.index ?? -1];
+      }
+      return [Number.NEGATIVE_INFINITY, node.runId, node.index ?? -1];
+    }
+    // Runtime-only placeholder: no durable session yet, so the live start is
+    // the only age signal. A missing start is treated as newest — the run is
+    // starting now, only its number is unknown.
+    const started = node.startedAt;
+    const time = started !== undefined && Number.isFinite(started)
+      ? started
+      : Number.POSITIVE_INFINITY;
+    return [time, node.runId, node.index ?? -1];
   };
-  const allTopLevel = [...directChildren, ...topLevelPlaceholders].sort((left, right) => {
-    const a = sortKey(left);
-    const b = sortKey(right);
+  const compareNewestFirst = (left: SubagentTreeNode, right: SubagentTreeNode): number => {
+    const a = newestFirstKey(left);
+    const b = newestFirstKey(right);
     for (let i = 0; i < a.length; i += 1) {
-      if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+      if (a[i] !== b[i]) return a[i] > b[i] ? -1 : 1;
     }
     return 0;
-  });
-  for (const list of childrenOf.values()) {
-    list.sort((left, right) => {
-      const a = sortKey(left);
-      const b = sortKey(right);
-      for (let i = 0; i < a.length; i += 1) {
-        if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
-      }
-      return 0;
-    });
-  }
-  rootNode.children = allTopLevel;
+  };
+  const sortSiblingsNewestFirst = (node: SubagentTreeNode, visited: Set<SubagentTreeNode>): void => {
+    // Placeholder parent chains are attached by live address and can only loop
+    // in cycles the root never reaches; the visited guard keeps this walk safe
+    // regardless of how attachment evolves.
+    if (visited.has(node)) return;
+    visited.add(node);
+    node.children.sort(compareNewestFirst);
+    for (const child of node.children) sortSiblingsNewestFirst(child, visited);
+  };
+  rootNode.children = [...directChildren, ...topLevelPlaceholders];
+  sortSiblingsNewestFirst(rootNode, new Set());
 
   return {
     rootSessionId: rootId,
     rpcAvailable,
     ...(unavailableReason ? { unavailableReason } : {}),
-    nodes: allTopLevel,
+    nodes: rootNode.children,
     polledAt,
   };
 }
