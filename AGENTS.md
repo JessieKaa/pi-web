@@ -31,6 +31,7 @@ Browser                TanStack Start / Nitro Server     AgentSession (in-proces
 ```
 
 **Session browsing** (read-only): reads `.jsonl` files through SDK `SessionManager` helpers and `lib/session-reader.ts` — no AgentSession created.  
+**Transcript pagination**: `history=transcript` starts with 80 raw entries; `sliceSessionContext()` backfills to the shared `isConversationSegmentAnchor()` boundary, capped at 80 extra entries / 256 KiB. Both session routes return `headAnchored` for transcript pages. When the cap leaves a mid-turn head, `buildChatRenderPlan()` folds the loaded suffix as a partial process and labels its counts as partial; `useAgentSession` must retain the flag for the actual oldest loaded entry across refreshes and older-page prepends. The renderer/sentinel page by **plan items**, not raw messages.
 **Sending a message**: `startRpcSession()` in `lib/rpc-manager.ts` creates an AgentSession in-process.
 
 ---

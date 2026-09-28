@@ -36,6 +36,8 @@ test("process details use a compact result row and stay collapsed", () => {
   assert.match(source, /defaultExpanded = false/);
   assert.match(source, /chat\.processCompleted/);
   assert.match(source, /chat\.processErrors/);
+  assert.match(source, /partial=\{item\.partial\}/);
+  assert.match(source, /chat\.processPartial/);
   assert.doesNotMatch(source, /chat\.processRunning/);
 });
 

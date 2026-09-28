@@ -1,8 +1,14 @@
-import type { SessionContext } from "./types";
+import type { AgentMessage, SessionContext } from "./types";
+import { isConversationSegmentAnchor } from "./chat-segment-boundary";
 
 export const SESSION_MESSAGE_WINDOW = 80;
 export const SESSION_WINDOW_INITIAL_BYTES = 512 * 1024;
 export const SESSION_WINDOW_MAX_BYTES = 2 * 1024 * 1024;
+
+/** Transcript pages may extend past `limit` to start at a conversation-segment anchor: max extra entries. */
+export const SESSION_WINDOW_ANCHOR_BACKFILL_MAX_ENTRIES = 80;
+/** Same guard, in serialized payload bytes, so one giant turn cannot blow up the page. */
+export const SESSION_WINDOW_ANCHOR_BACKFILL_MAX_BYTES = 256 * 1024;
 
 export function parseSessionWindowParams(searchParams: URLSearchParams): {
   limit: number;
@@ -125,10 +131,48 @@ export function visibleWindowCount(messages: readonly unknown[]): number {
   return count;
 }
 
+const anchorPayloadEncoder = new TextEncoder();
+
+function messagePayloadBytes(message: unknown): number {
+  try {
+    const json = JSON.stringify(message);
+    return json == null ? 0 : anchorPayloadEncoder.encode(json).byteLength;
+  } catch {
+    // An unstringifiable entry must not defeat the budget: stop backfilling.
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
+/**
+ * Entries-mode transcript pages cut mid-turn whenever the last-N boundary
+ * lands inside a tool loop. Walk backwards from `start` to the nearest
+ * conversation-segment anchor at or before it, strictly bounded so a
+ * pathological turn can never blow up the page: at most
+ * SESSION_WINDOW_ANCHOR_BACKFILL_MAX_ENTRIES extra entries and
+ * SESSION_WINDOW_ANCHOR_BACKFILL_MAX_BYTES of added serialized payload.
+ * Index 0 always qualifies — a complete prefix needs no client fallback.
+ * Returns the original `start` when no anchor fits the budget; the client
+ * render plan then handles the incomplete prefix itself.
+ */
+export function backfillWindowToSegmentAnchor(
+  messages: readonly AgentMessage[],
+  start: number,
+): number {
+  if (start <= 0 || isConversationSegmentAnchor(messages, start)) return start;
+  let addedBytes = 0;
+  const floor = Math.max(0, start - SESSION_WINDOW_ANCHOR_BACKFILL_MAX_ENTRIES);
+  for (let index = start - 1; index >= floor; index--) {
+    addedBytes += messagePayloadBytes(messages[index]);
+    if (addedBytes > SESSION_WINDOW_ANCHOR_BACKFILL_MAX_BYTES) break;
+    if (index === 0 || isConversationSegmentAnchor(messages, index)) return index;
+  }
+  return start;
+}
+
 export function sliceSessionContext(
   context: SessionContext,
   options: { limit: number; before?: string; mode?: "entries" | "visible" } = { limit: SESSION_MESSAGE_WINDOW },
-): { context: SessionContext; hasMore: boolean } {
+): { context: SessionContext; hasMore: boolean; headAnchored?: boolean } {
   const ids = context.entryIds;
   let end = ids.length;
   if (options.before) {
@@ -151,6 +195,8 @@ export function sliceSessionContext(
       visible++;
       if (visible >= options.limit) break;
     }
+  } else {
+    start = backfillWindowToSegmentAnchor(context.messages, start);
   }
   return {
     context: {
@@ -159,5 +205,6 @@ export function sliceSessionContext(
       entryIds: ids.slice(start, end),
     },
     hasMore: start > 0,
+    ...(options.mode === "entries" ? { headAnchored: start === 0 || isConversationSegmentAnchor(context.messages, start) } : {}),
   };
 }

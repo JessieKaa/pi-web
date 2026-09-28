@@ -4,6 +4,7 @@ import test from "node:test";
 
 const chatSource = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
 const planSource = await readFile(new URL("../lib/chat-render-plan.ts", import.meta.url), "utf8");
+const boundarySource = await readFile(new URL("../lib/chat-segment-boundary.ts", import.meta.url), "utf8");
 
 test("renders contiguous completed thinking blocks through the extracted plan", () => {
   assert.match(chatSource, /function ThinkingDetailsGroup\(/);
@@ -15,7 +16,7 @@ test("renders contiguous completed thinking blocks through the extracted plan", 
 
 test("nests thinking disclosures inside a tool-process plan item", () => {
   assert.match(planSource, /let hasToolProcess = false;/);
-  assert.match(planSource, /if \(hasToolProcess\) \{\s*if \(processChildren\.length === 0\) processKey = `thinking-\$\{thinkingKey\}`;\s*processRefIndex \?\?= thinkingRefIndex;\s*processChildren\.push\(thinking\);/);
+  assert.match(planSource, /if \(hasToolProcess\) \{\s*processKey = `thinking-\$\{thinkingKey\}`;\s*processRefIndex \?\?= thinkingRefIndex;\s*processChildren\.push\(thinking\);/);
   assert.match(chatSource, /<ProcessDetailsGroup messageCount=\{item\.messageCount\}/);
   assert.match(planSource, /if \(!hasToolProcess\) flushProcess\(\);/);
 });
@@ -28,8 +29,9 @@ test("keeps thinking groups bounded by process and non-assistant messages", () =
 });
 
 test("starts a new group when an extension continues after a final answer", () => {
-  assert.match(planSource, /function isConversationSegmentAnchor\(messages: AgentMessage\[\], index: number\)/);
-  assert.match(planSource, /message\.role === "custom" && index > 0 && hasFinalAssistantAnswer\(messages\[index - 1\]!\)/);
+  assert.match(planSource, /import \{ hasFinalAssistantAnswer, isConversationSegmentAnchor \} from "\.\/chat-segment-boundary"/);
+  assert.match(boundarySource, /export function isConversationSegmentAnchor\(/);
+  assert.match(boundarySource, /message\.role === "custom" && index > 0 && hasFinalAssistantAnswer\(messages\[index - 1\]\)/);
   assert.match(planSource, /while \(endIndex < messages\.length && !isConversationSegmentAnchor\(messages, endIndex\)\)/);
 });
 

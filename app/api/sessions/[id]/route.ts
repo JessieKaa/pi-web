@@ -194,6 +194,7 @@ export async function GET(
           context: window.context,
           totalActiveMs: liveMetadata?.totalActiveMs ?? window.totalActiveMs,
           hasMore: window.hasMore,
+          ...(historyMode === "transcript" ? { headAnchored: window.headAnchored } : {}),
           historyMode,
         });
       }
@@ -210,7 +211,7 @@ export async function GET(
     if (historyMode === "transcript" && before && !full.entryIds.includes(before)) {
       return Response.json({ error: "Transcript changed; reload history", code: "history_changed" }, { status: 409 });
     }
-    const { context, hasMore } = sliceSessionContext(full, {
+    const { context, hasMore, headAnchored } = sliceSessionContext(full, {
       limit, before, mode: historyMode === "transcript" ? "entries" : "visible",
     });
     const header = sm.getHeader();
@@ -247,6 +248,7 @@ export async function GET(
       context,
       totalActiveMs: computeSessionTotalActiveMs(entries),
       hasMore,
+      ...(historyMode === "transcript" ? { headAnchored } : {}),
       historyMode,
     });
   } catch (error) {

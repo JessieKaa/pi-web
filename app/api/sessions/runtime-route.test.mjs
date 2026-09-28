@@ -684,5 +684,11 @@ test("transcript mode exposes pre-compaction messages while default context stay
   const context = await (await getSessionDetail(new Request(`http://localhost/api/sessions/${id}?limit=10`), routeContext)).json();
   const transcript = await (await getSessionContext(new Request(`http://localhost/api/sessions/${id}/context?history=transcript&limit=10`), routeContext)).json();
   assert.deepEqual(context.context.entryIds, ["cmp", "u2", "u3"]);
+  assert.equal(context.headAnchored, undefined);
   assert.deepEqual(transcript.context.entryIds, ["u1", "u2", "cmp", "u3"]);
+  assert.equal(transcript.headAnchored, true);
+  const transcriptDetail = await (await getSessionDetail(
+    new Request(`http://localhost/api/sessions/${id}?history=transcript&limit=2`), routeContext,
+  )).json();
+  assert.equal(transcriptDetail.headAnchored, true);
 });

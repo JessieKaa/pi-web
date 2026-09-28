@@ -41,17 +41,20 @@ test("slices the visible descriptor window before creating transcript JSX", () =
   assert.doesNotMatch(historySource, /rendered\.slice\(startIndex\)/);
 });
 
-test("keeps the mixed sentinel count contract on render items and source messages", () => {
-  // The sentinel pages the in-memory render plan (which can outnumber source
-  // messages once thinking/tool groups expand) and prints that window's start
-  // index; the IntersectionObserver still decides whether to fetch older
-  // history from the source message count.
+test("uses render-plan counts for both sentinel visibility and paging", () => {
+  // Collapsing a long partial turn can leave fewer descriptors than source
+  // messages; the observer must not consume a local page with no visible rows.
   assert.match(historySource, /getVisibleRenderWindow\(plan\.items\.length, visibleCount\)/);
   assert.match(historySource, /count: hasMore \? startIndex : SESSION_MESSAGE_WINDOW/);
-  assert.match(source, /getVisibleRenderWindow\(messages\.length, visibleCount\)\.hasMore/);
+  assert.match(source, /renderedHasMore: getVisibleRenderWindow\(plan\.items\.length, visibleCount\)\.hasMore/);
   // The first window is deliberately smaller than one follow-up page.
   assert.match(source, /const \[requestedVisibleCount, setRequestedVisibleCount\] = useState\(INITIAL_VISIBLE_COUNT\)/);
   assert.match(source, /const visibleCount = Math\.max\(requestedVisibleCount, minimumVisibleCount\)/);
+});
+
+test("message DOM keys use durable entry ids across older-history prepends", () => {
+  assert.match(historySource, /key=\{`\$\{keyPrefix\}-view-\$\{item\.entryKey\}`\}/);
+  assert.match(historySource, /key=\{`\$\{keyPrefix\}-\$\{item\.entryKey\}`\}/);
 });
 
 test("keeps the last user message mounted even when it falls outside the requested window", () => {

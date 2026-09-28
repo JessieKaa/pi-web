@@ -47,7 +47,7 @@ export async function GET(
         if ("historyChanged" in window && window.historyChanged) {
           return Response.json({ error: "Transcript changed; reload history", code: "history_changed" }, { status: 409 });
         }
-        return Response.json({ context: window.context, hasMore: window.hasMore, leafId: window.leafId, historyMode });
+        return Response.json({ context: window.context, hasMore: window.hasMore, ...(historyMode === "transcript" ? { headAnchored: window.headAnchored } : {}), leafId: window.leafId, historyMode });
       }
     }
 
@@ -60,10 +60,10 @@ export async function GET(
     if (historyMode === "transcript" && before && !full.entryIds.includes(before)) {
       return Response.json({ error: "Transcript changed; reload history", code: "history_changed" }, { status: 409 });
     }
-    const { context, hasMore } = sliceSessionContext(full, {
+    const { context, hasMore, headAnchored } = sliceSessionContext(full, {
       limit, before, mode: historyMode === "transcript" ? "entries" : "visible",
     });
-    return Response.json({ context, hasMore, leafId: liveLeafId, historyMode });
+    return Response.json({ context, hasMore, ...(historyMode === "transcript" ? { headAnchored } : {}), leafId: liveLeafId, historyMode });
   } catch (error) {
     return Response.json({ error: String(error) }, { status: 500 });
   }

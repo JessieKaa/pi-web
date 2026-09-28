@@ -339,6 +339,7 @@ export const enLocale: LocalePlugin = {
     "chat.planDeleted": "Deleted",
     "chat.processCompleted": "Processed",
     "chat.processErrors": "Processed with errors",
+    "chat.processPartial": "loaded portion only",
 
     "chat.message": "message",
     "chat.messages": "messages",

@@ -913,6 +913,8 @@ export function readCachedSessionInfo(filePath: string): SessionInfo | null {
 export type SessionWindow = {
   context: SessionContext;
   hasMore: boolean;
+  /** Transcript-only: whether the first returned entry begins a full segment. */
+  headAnchored?: boolean;
   leafId: string | null;
   tree: SessionTreeNode[];
   totalActiveMs: number;
@@ -1204,7 +1206,7 @@ export function readSessionTranscriptWindow(
       historyChanged: true,
     };
   }
-  const { context, hasMore } = sliceSessionContext(full, {
+  const { context, hasMore, headAnchored } = sliceSessionContext(full, {
     limit: options.limit ?? SESSION_MESSAGE_WINDOW,
     before: options.before,
     mode: "entries",
@@ -1212,6 +1214,7 @@ export function readSessionTranscriptWindow(
   return {
     context,
     hasMore,
+    headAnchored,
     leafId,
     tree: treeFromEntries(entries),
     totalActiveMs: computeSessionTotalActiveMs(entries),

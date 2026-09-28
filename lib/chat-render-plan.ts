@@ -2,9 +2,9 @@ import type {
   AgentMessage,
   AssistantContentBlock,
   AssistantMessage,
-  CustomMessage,
   ThinkingContent,
 } from "./types";
+import { hasFinalAssistantAnswer, isConversationSegmentAnchor } from "./chat-segment-boundary";
 import {
   countToolCallBlocks,
   getAssistantErrorMessage,
@@ -24,6 +24,8 @@ export type ChatRenderPlanItem = MessagePlanItem | ProcessPlanItem | ThinkingPla
 export type MessagePlanItem = {
   kind: "message";
   sourceIndex: number;
+  /** Stable source entry identity across older-history prepends. */
+  entryKey: string;
   keyPrefix?: string;
   attachRef?: boolean;
   refIndex?: number;
@@ -42,6 +44,8 @@ export type ProcessPlanItem = {
   messageCount: number;
   toolCallCount: number;
   hasError: boolean;
+  /** The loaded history begins mid-turn; counts cover only the loaded suffix. */
+  partial?: boolean;
   children: Array<MessagePlanItem | ThinkingPlanItem>;
 };
 
@@ -65,15 +69,12 @@ export type BuildChatRenderPlanOptions = {
   messages: AgentMessage[];
   entryIds: string[];
   isStreaming: boolean;
+  /** Earlier transcript entries exist outside this window. */
+  historyHasMore?: boolean;
+  /** Server assessment of whether the first entry is a real segment anchor. */
+  headAnchored?: boolean;
   sessionId?: string;
 };
-
-function hasFinalAssistantAnswer(message: AgentMessage): boolean {
-  if (message.role !== "assistant") return false;
-  return splitFinalAssistantBlocks(message as AssistantMessage).answerBlocks.some((block) => (
-    block.type === "image" || (block.type === "text" && block.text.trim().length > 0)
-  ));
-}
 
 function findFinalAssistantIndex(messages: AgentMessage[], userIdx: number, endIdx: number): number {
   for (let candidateIdx = endIdx - 1; candidateIdx > userIdx; candidateIdx--) {
@@ -83,18 +84,6 @@ function findFinalAssistantIndex(messages: AgentMessage[], userIdx: number, endI
     if (messages[candidateIdx]?.role === "assistant") return candidateIdx;
   }
   return -1;
-}
-
-function isGroupAnchor(message: AgentMessage): boolean {
-  return message.role === "user"
-    || (message.role === "custom" && (message as CustomMessage).customType === "compaction");
-}
-
-function isConversationSegmentAnchor(messages: AgentMessage[], index: number): boolean {
-  const message = messages[index];
-  if (!message) return false;
-  return isGroupAnchor(message)
-    || (message.role === "custom" && index > 0 && hasFinalAssistantAnswer(messages[index - 1]!));
 }
 
 function shouldShowTimestamp(messages: AgentMessage[], index: number, isStreaming: boolean): boolean {
@@ -116,6 +105,8 @@ export function buildChatRenderPlan({
   messages,
   entryIds,
   isStreaming,
+  historyHasMore = false,
+  headAnchored,
   sessionId,
 }: BuildChatRenderPlanOptions): ChatRenderPlan {
   let lastUserMessageIndex = -1;
@@ -138,10 +129,11 @@ export function buildChatRenderPlan({
 
   const message = (
     sourceIndex: number,
-    options: Omit<MessagePlanItem, "kind" | "sourceIndex" | "refIndex"> = {},
+    options: Omit<MessagePlanItem, "kind" | "sourceIndex" | "entryKey" | "refIndex"> = {},
   ): MessagePlanItem => ({
     kind: "message",
     sourceIndex,
+    entryKey: entryIds[sourceIndex] ?? `unindexed-${sourceIndex}`,
     refIndex: options.attachRef === false ? undefined : visibleRefIndexByMessage.get(sourceIndex),
     ...options,
     showTimestamp: options.showTimestamp ?? shouldShowTimestamp(messages, sourceIndex, isStreaming),
@@ -149,30 +141,39 @@ export function buildChatRenderPlan({
 
   const rendered: ChatRenderPlanItem[] = [];
   for (let index = 0; index < messages.length;) {
-    if (!isConversationSegmentAnchor(messages, index)) {
+    // The transcript API pages by raw entries. A bounded page can start in the
+    // middle of a turn; group its loaded suffix without inventing a user row.
+    // A custom page head can be a real extension-continuation anchor or a
+    // capped mid-turn cut. Keep the custom row visible in both cases; the
+    // server hint labels the following process partial only for the latter.
+    const headCustomAnchor = index === 0 && messages[index]?.role === "custom";
+    const partialHead = index === 0 && historyHasMore && !isConversationSegmentAnchor(messages, index)
+      && (headAnchored === false || !headCustomAnchor);
+    if (!partialHead && !headCustomAnchor && !isConversationSegmentAnchor(messages, index)) {
       rendered.push(message(index));
       index += 1;
       continue;
     }
 
     const anchorIndex = index;
+    const firstProcessIndex = partialHead && !headCustomAnchor ? index : index + 1;
     let endIndex = anchorIndex + 1;
     while (endIndex < messages.length && !isConversationSegmentAnchor(messages, endIndex)) endIndex += 1;
 
-    const finalAssistantIndex = findFinalAssistantIndex(messages, anchorIndex, endIndex);
+    const finalAssistantIndex = findFinalAssistantIndex(messages, firstProcessIndex - 1, endIndex);
     if (finalAssistantIndex === -1) {
       for (let renderIndex = anchorIndex; renderIndex < endIndex; renderIndex++) rendered.push(message(renderIndex));
       index = endIndex;
       continue;
     }
 
-    rendered.push(message(anchorIndex));
+    if (!partialHead || headCustomAnchor) rendered.push(message(anchorIndex));
     const finalAssistant = messages[finalAssistantIndex] as AssistantMessage;
     const finalSplit = splitFinalAssistantBlocks(finalAssistant);
     const hasFinalAnswer = finalSplit.answerBlocks.length > 0 || Boolean(getAssistantErrorMessage(finalAssistant));
 
     let hasToolProcess = false;
-    for (let processIndex = anchorIndex + 1; processIndex <= finalAssistantIndex; processIndex++) {
+    for (let processIndex = firstProcessIndex; processIndex <= finalAssistantIndex; processIndex++) {
       const processMessage = messages[processIndex];
       if (processMessage?.role !== "assistant") continue;
       const blocks = processIndex === finalAssistantIndex
@@ -190,6 +191,7 @@ export function buildChatRenderPlan({
     let processRefIndex: number | undefined;
     let processKey = "";
     let processHasError = false;
+    let partialPrefix = partialHead;
     let thinkingSegments: ThinkingSegmentPlan[] = [];
     let thinkingRefIndex: number | undefined;
     let thinkingKey = "";
@@ -200,6 +202,7 @@ export function buildChatRenderPlan({
         kind: "process",
         key: processKey,
         refIndex: processRefIndex,
+        ...(partialPrefix ? { partial: true } : {}),
         messageCount: processMessageCount,
         toolCallCount: processToolCallCount,
         hasError: processHasError,
@@ -210,6 +213,7 @@ export function buildChatRenderPlan({
       processToolCallCount = 0;
       processRefIndex = undefined;
       processHasError = false;
+      partialPrefix = false;
     };
     const flushThinking = () => {
       if (thinkingSegments.length === 0) return;
@@ -220,7 +224,7 @@ export function buildChatRenderPlan({
         segments: thinkingSegments,
       };
       if (hasToolProcess) {
-        if (processChildren.length === 0) processKey = `thinking-${thinkingKey}`;
+        processKey = `thinking-${thinkingKey}`;
         processRefIndex ??= thinkingRefIndex;
         processChildren.push(thinking);
       } else {
@@ -231,7 +235,7 @@ export function buildChatRenderPlan({
       thinkingKey = "";
     };
 
-    for (let processIndex = anchorIndex + 1; processIndex <= finalAssistantIndex; processIndex++) {
+    for (let processIndex = firstProcessIndex; processIndex <= finalAssistantIndex; processIndex++) {
       const processMessage = messages[processIndex]!;
       const messageKey = entryIds[processIndex] ?? processIndex;
       if (processMessage.role === "custom") {
@@ -263,7 +267,7 @@ export function buildChatRenderPlan({
             ? Math.round((messageTimestamp - previousTimestamp) / 1000)
             : 0;
           thinkingRefIndex ??= visibleRefIndexByMessage.get(processIndex);
-          if (thinkingSegments.length === 0) thinkingKey = key;
+          thinkingKey = key;
           for (const block of group.blocks) {
             if (block.type !== "thinking") continue;
             thinkingSegments.push({
@@ -279,7 +283,7 @@ export function buildChatRenderPlan({
         }
 
         flushThinking();
-        if (processChildren.length === 0) processKey = key;
+        processKey = key;
         processRefIndex ??= visibleRefIndexByMessage.get(processIndex);
         processMessageCount += 1;
         processToolCallCount += countToolCallBlocks(group.blocks);
@@ -297,13 +301,14 @@ export function buildChatRenderPlan({
 
     if (hasFinalAnswer) {
       const turnContent: AssistantContentBlock[] = [];
-      for (let turnIndex = anchorIndex + 1; turnIndex <= finalAssistantIndex; turnIndex++) {
+      for (let turnIndex = firstProcessIndex; turnIndex <= finalAssistantIndex; turnIndex++) {
         const turnMessage = messages[turnIndex];
         if (turnMessage?.role === "assistant") turnContent.push(...turnMessage.content);
       }
       rendered.push(message(finalAssistantIndex, {
         assistantBlocks: finalSplit.answerBlocks,
-        turnContent,
+        // An incomplete prefix cannot produce an accurate whole-turn file list.
+        turnContent: partialHead ? undefined : turnContent,
       }));
     }
     for (let renderIndex = finalAssistantIndex + 1; renderIndex < endIndex; renderIndex++) rendered.push(message(renderIndex));

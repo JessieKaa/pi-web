@@ -55,6 +55,8 @@ export interface SessionData {
     goal?: import("@/lib/goal-panel").GoalPanelModel | null;
   };
   hasMore?: boolean;
+  /** Whether the loaded transcript begins at a complete conversation segment. */
+  headAnchored?: boolean;
 }
 
 interface AgentEvent {
@@ -641,7 +643,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         d.context.messages,
         incomingIds,
       );
-      setData(d);
+      // A refresh can retain older pages already loaded in the browser. Keep
+      // the anchor metadata for the actual merged head, not the latest API page.
+      setData((current) => ({
+        ...d,
+        headAnchored: merged.entryIds[0] === incomingIds[0]
+          ? d.headAnchored
+          : current?.headAnchored,
+      }));
       setActiveLeafId(d.leafId);
       replaceMessages(merged.items);
       setEntryIds(merged.entryIds);
@@ -730,7 +739,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const url = `/api/sessions/${encodeURIComponent(sid)}/context?${params}`;
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const d = await res.json() as { context: SessionData["context"]; hasMore?: boolean };
+      const d = await res.json() as { context: SessionData["context"]; hasMore?: boolean; headAnchored?: boolean };
       if (sessionIdRef.current !== sid || selectionGen !== thinkingSelectionGenRef.current || contextGen !== contextLoadGenRef.current) return false;
       replaceMessages(d.context.messages);
       setEntryIds(d.context.entryIds ?? []);
@@ -740,7 +749,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         : liveLevel === undefined ? d.context.model : sessionModelRef.current;
       sessionModelRef.current = selectedModel;
       setData((current) => current?.sessionId === sid
-        ? { ...current, context: {
+        ? { ...current, headAnchored: d.headAnchored, context: {
           ...current.context,
           model: selectedModel,
           thinkingLevel: d.context.thinkingLevel,
@@ -801,6 +810,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       replaceMessages((current) => [...olderMessages, ...current]);
       setEntryIds((current) => [...olderIds, ...current]);
       setHistoryHasMore(Boolean(d.hasMore));
+      setData((current) => current?.sessionId === sid ? { ...current, headAnchored: d.headAnchored } : current);
       return olderIds.length;
     } catch (e) {
       console.error("Failed to load older history:", e);

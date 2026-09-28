@@ -205,10 +205,10 @@ function getUserInputText(message: AgentMessage): string | null {
   return text.length > 0 ? text : null;
 }
 
-function ProcessDetailsGroup({ messageCount, toolCallCount, hasError = false, defaultExpanded = false, children, t }: { messageCount: number; toolCallCount: number; hasError?: boolean; defaultExpanded?: boolean; children: ReactNode; t: (key: string, params?: Record<string, string | number>) => string }) {
+function ProcessDetailsGroup({ messageCount, toolCallCount, hasError = false, partial = false, defaultExpanded = false, children, t }: { messageCount: number; toolCallCount: number; hasError?: boolean; partial?: boolean; defaultExpanded?: boolean; children: ReactNode; t: (key: string, params?: Record<string, string | number>) => string }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   const status = hasError ? t("chat.processErrors") : t("chat.processCompleted");
-  const parts = [status, `${messageCount} ${t(messageCount === 1 ? "chat.message" : "chat.messages")}`];
+  const parts = [partial ? `${status} (${t("chat.processPartial")})` : status, `${messageCount} ${t(messageCount === 1 ? "chat.message" : "chat.messages")}`];
   if (toolCallCount > 0) parts.push(`${toolCallCount} ${t(toolCallCount === 1 ? "chat.toolCall" : "chat.toolCalls")}`);
 
   return (
@@ -398,7 +398,7 @@ const HistoryTranscript = memo(function HistoryTranscript({
       : undefined;
     const view = (
       <MessageView
-        key={`${keyPrefix}-view-${item.sourceIndex}`}
+        key={`${keyPrefix}-view-${item.entryKey}`}
         message={message}
         toolResults={toolResultsMap}
         modelNames={modelNames}
@@ -419,7 +419,7 @@ const HistoryTranscript = memo(function HistoryTranscript({
     );
     if (item.attachRef === false || item.refIndex === undefined) return view;
     return (
-      <div key={`${keyPrefix}-${item.sourceIndex}`} ref={attachVisibleRef(item.sourceIndex, item.refIndex)}>
+      <div key={`${keyPrefix}-${item.entryKey}`} ref={attachVisibleRef(item.sourceIndex, item.refIndex)}>
         {view}
       </div>
     );
@@ -451,7 +451,7 @@ const HistoryTranscript = memo(function HistoryTranscript({
         key={`process-group-${item.key}`}
         ref={item.refIndex === undefined ? undefined : (element) => { messageRefs.current[item.refIndex!] = element; }}
       >
-        <ProcessDetailsGroup messageCount={item.messageCount} toolCallCount={item.toolCallCount} hasError={item.hasError} t={t}>
+        <ProcessDetailsGroup messageCount={item.messageCount} toolCallCount={item.toolCallCount} hasError={item.hasError} partial={item.partial} t={t}>
           {item.children.map((child) => renderItem(child, true))}
         </ProcessDetailsGroup>
       </div>
@@ -597,8 +597,10 @@ export function ChatWindow({ session, sessionRunning, newSessionCwd, newSessionD
     messages,
     entryIds,
     isStreaming: streamState.isStreaming,
+    historyHasMore,
+    headAnchored: data?.headAnchored,
     sessionId: transcriptSessionId,
-  }), [entryIds, messages, streamState.isStreaming, transcriptSessionId]);
+  }), [data?.headAnchored, entryIds, historyHasMore, messages, streamState.isStreaming, transcriptSessionId]);
   // A long tool/process turn appends many plan descriptors after the last user
   // message. Keep the window at least large enough to render that message so
   // `lastUserMsgRef` (and the prompt anchor) never points at an unmounted node.
@@ -618,7 +620,7 @@ export function ChatWindow({ session, sessionRunning, newSessionCwd, newSessionD
     loadingOlderHistory: false,
   });
   sentinelContextRef.current = {
-    renderedHasMore: getVisibleRenderWindow(messages.length, visibleCount).hasMore,
+    renderedHasMore: getVisibleRenderWindow(plan.items.length, visibleCount).hasMore,
     historyHasMore,
     loadingOlderHistory,
   };

@@ -340,6 +340,7 @@ export const zhCNLocale: LocalePlugin = {
     "chat.planDeleted": "已删除",
     "chat.processCompleted": "处理完成",
     "chat.processErrors": "处理完成，但有错误",
+    "chat.processPartial": "仅已加载部分",
     "chat.message": "条消息",
     "chat.messages": "条消息",
     "chat.toolCall": "次工具调用",
