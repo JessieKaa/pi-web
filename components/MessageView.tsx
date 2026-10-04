@@ -677,7 +677,7 @@ function AssistantMessageView({
     return () => clearInterval(id);
   }, [isStreaming]);
 
-  if (blocks.length === 0 && !isStreaming && !providerError && !aborted) return null;
+  if (blocks.length === 0 && !isStreaming && !providerError && !aborted && !message.usage) return null;
 
   return (
     <div

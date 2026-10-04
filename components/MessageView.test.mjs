@@ -644,3 +644,13 @@ test("keeps model labels and copy actions local to each text fragment", () => {
     assert.doesNotMatch(html, new RegExp(text === "first-fragment" ? "second-fragment" : "first-fragment"));
   }
 });
+
+test("renders usage-only metadata for a thinking-only source fallback", () => {
+  const html = renderMessage({
+    role: "assistant", provider: "test", model: "test-model", content: [],
+    usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+  });
+  assert.match(html, /data-message-role="assistant"/);
+  assert.match(html, /test-model/);
+  assert.doesNotMatch(html, /role="alert"|role="status"/);
+});

@@ -208,7 +208,7 @@ function getUserInputText(message: AgentMessage): string | null {
   return text.length > 0 ? text : null;
 }
 
-function ProcessDetailsGroup({ messageCount, toolCallCount, hasError = false, partial = false, defaultExpanded = false, children, t }: { messageCount: number; toolCallCount: number; hasError?: boolean; partial?: boolean; defaultExpanded?: boolean; children: ReactNode; t: (key: string, params?: Record<string, string | number>) => string }) {
+function ProcessDetailsGroup({ messageCount, toolCallCount, hasError = false, partial = false, defaultExpanded = false, children, t }: { messageCount: number; toolCallCount: number; hasError?: boolean; partial?: boolean; defaultExpanded?: boolean; children: () => ReactNode; t: (key: string, params?: Record<string, string | number>) => string }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   const status = hasError ? t("chat.processErrors") : t("chat.processCompleted");
   const parts = [partial ? `${status} (${t("chat.processPartial")})` : status, `${messageCount} ${t(messageCount === 1 ? "chat.message" : "chat.messages")}`];
@@ -244,7 +244,7 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, hasError = false, pa
       </button>
       {expanded && (
         <div style={{ marginTop: 8 }}>
-          {children}
+          {children()}
         </div>
       )}
     </div>
@@ -383,6 +383,16 @@ export const HistoryTranscript = memo(function HistoryTranscript({
     let ordinal = 0;
     return messages.map((message) => message.role === "user" || message.role === "assistant" ? ordinal++ : undefined);
   }, [messages]);
+  // Resolve answer membership once per source. A long entry may produce hundreds
+  // of visible fragments, so repeating final splitting/indexOf per fragment
+  // would turn otherwise linear rendering preparation into quadratic work.
+  const sourceAnswers = useMemo(() => messages.map((source) => {
+    if (source.role !== "assistant") return null;
+    const blocks = new Set(splitFinalAssistantBlocks(source).answerBlocks);
+    const indices = new Set<number>();
+    source.content.forEach((block, index) => { if (blocks.has(block)) indices.add(index); });
+    return { blocks, indices };
+  }), [messages]);
 
   const renderMessage = (item: MessagePlanItem, inProcess = false): ReactNode => {
     const sourceMessage = messages[item.sourceIndex]!;
@@ -401,11 +411,11 @@ export const HistoryTranscript = memo(function HistoryTranscript({
       ?? (sourceMessage.role === "assistant" && item.assistantBlocks?.[0] ? sourceMessage.content.indexOf(item.assistantBlocks[0]) : undefined);
     const keyPrefix = item.keyPrefix ?? (blockIndex === undefined ? "message" : `message-${blockIndex}`);
     const sourceOrdinal = sourceOrdinals[item.sourceIndex];
-    const answerBlocks = sourceMessage.role === "assistant" ? splitFinalAssistantBlocks(sourceMessage).answerBlocks : [];
-    const containsAnswer = sourceMessage.role === "assistant"
-      && answerBlocks.some((block) => blockIndices
-        ? blockIndices.includes(sourceMessage.content.indexOf(block))
-        : (item.assistantBlocks ?? sourceMessage.content).includes(block));
+    const answer = sourceAnswers[item.sourceIndex];
+    const containsAnswer = sourceMessage.role === "assistant" && answer !== null
+      && (blockIndices
+        ? blockIndices.some((index) => answer.indices.has(index))
+        : (item.assistantBlocks ?? sourceMessage.content).some((block) => answer.blocks.has(block)));
     const writtenFiles = item.turnContent
       ? extractTurnWrittenFiles(item.turnContent, toolResultsMap, messageCwd)
       : undefined;
@@ -471,7 +481,7 @@ export const HistoryTranscript = memo(function HistoryTranscript({
         indices={getRefIndices(item)}
       >
         <ProcessDetailsGroup messageCount={item.messageCount} toolCallCount={item.toolCallCount} hasError={item.hasError} partial={item.partial} t={t}>
-          {item.children.map((child) => renderItem(child, true))}
+          {() => item.children.map((child) => renderItem(child, true))}
         </ProcessDetailsGroup>
       </ChatNavigationRefOwner>
     );

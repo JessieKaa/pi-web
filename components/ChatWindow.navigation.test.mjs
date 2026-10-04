@@ -143,3 +143,15 @@ test("only splitFinal-aligned fragments get heading scope, including cloned bloc
   assert.doesNotMatch(intermediate, /data-message-answer-ordinal/);
   assert.match(answer, /data-message-answer-ordinal="0"/);
 });
+
+test("collapsed process summaries defer child overrides and fragment JSX preparation", () => {
+  const content = [{ type: "toolCall", toolCallId: "lazy", toolName: "read", input: {} }];
+  Object.defineProperty(content, "indexOf", { value() { throw new Error("folded child must not be prepared"); } });
+  const html = renderHistory([assistant(content)], [{
+    kind: "process", key: "lazy-process", refIndices: [0], messageCount: 1,
+    toolCallCount: 1, hasError: false,
+    children: [{ kind: "message", sourceIndex: 0, entryKey: "entry-0", assistantBlocks: [content[0]], omitUsage: true }],
+  }]);
+  assert.match(html, /chat-process-summary/);
+  assert.doesNotMatch(html, /data-message-role="assistant"/);
+});

@@ -104,29 +104,24 @@ function describeAssistantSource(source: AssistantMessage): AssistantSourcePlan 
   const groups = splitAssistantDisplayGroups(source);
   let lastVisible = -1;
   let lastTool = -1;
-  let firstAnswer = -1;
-  let lastAnswer = -1;
+  let lastNonThinking = -1;
   groups.forEach((group, index) => {
-    if (group.kind === "tool") {
-      lastTool = index;
-      firstAnswer = -1;
-      lastAnswer = -1;
-    } else if (group.kind === "visible") {
-      lastVisible = index;
-      if (firstAnswer === -1) firstAnswer = index;
-      lastAnswer = index;
-    }
+    if (group.kind !== "thinking") lastNonThinking = index;
+    if (group.kind === "tool") lastTool = index;
+    else if (group.kind === "visible") lastVisible = index;
   });
-  // The legacy final split ignores trailing thinking, and treats only content
-  // after the last tool as an answer. Do not broaden server anchor semantics.
-  const metadataGroup = lastAnswer !== -1 ? lastAnswer : lastVisible !== -1 ? lastVisible : lastTool;
+  // The legacy final split ignores trailing thinking, but interior thinking
+  // still bounds the answer. Its answer is the final non-thinking visible run.
+  const finalGroup = lastNonThinking !== -1 && groups[lastNonThinking]!.kind === "visible"
+    ? lastNonThinking : -1;
+  const metadataGroup = finalGroup !== -1 ? finalGroup : lastVisible !== -1 ? lastVisible : lastTool;
   const statusFallback = metadataGroup === -1
     && (source.stopReason === "error" || source.stopReason === "aborted" || Boolean(source.usage));
   return {
     groups,
     metadataGroup,
-    refGroup: statusFallback ? -1 : firstAnswer !== -1 ? firstAnswer : lastVisible !== -1 ? lastVisible : groups.length - 1,
-    finalGroup: lastAnswer,
+    refGroup: statusFallback ? -1 : finalGroup !== -1 ? finalGroup : lastVisible !== -1 ? lastVisible : groups.length - 1,
+    finalGroup,
     statusFallback,
   };
 }
@@ -257,6 +252,11 @@ export function buildChatRenderPlan({
         tailKey = entryKey;
         continue;
       }
+      if (source.role === "bashExecution") {
+        flushRun();
+        rendered.push(message(sourceIndex));
+        continue;
+      }
       if (source.role !== "assistant") continue;
       const description = sourcePlans.get(sourceIndex)!;
       // Legacy error-only final outputs also own the whole-turn file context.
@@ -313,7 +313,7 @@ export function buildChatRenderPlan({
           });
         } else {
           toolCallCount += group.blocks.length;
-          hasError ||= ownsMetadata && Boolean(getAssistantErrorMessage(source));
+          hasError ||= Boolean(getAssistantErrorMessage(source));
           children.push(message(sourceIndex, {
             attachRef: ownsRef,
             keyPrefix: `assistant-${blockIndex}`,
