@@ -105,7 +105,9 @@ async function prepare(page) {
       if (input.suspend) throw never;
       return null;
     }
-    const element = () => React.createElement(React.Suspense, { fallback: null }, React.createElement(Consumer, props));
+    const element = () => React.createElement(React.Suspense,
+      { fallback: React.createElement("span", { "data-test-fallback": true }, "suspended") },
+      React.createElement(Consumer, props));
     const check = (condition, message) => {
       if (!condition) throw new Error(message);
     };
@@ -658,6 +660,46 @@ const scenarios = [
       h.equal(h.commits.length, count, "obsolete failed GET has no commits");
     }, mode,
   ]),
+  ...["running", "complete"].map((state) => [
+    `same-root Suspense hide/reveal retains the ${state} snapshot and reconnects refresh`,
+    async (state) => {
+      const h = window.h;
+      await h.render({ treeOpen: false });
+      await h.respond(0, h.tree(state));
+      // This snapshot enables a previously absent interval in a passive effect.
+      // Wait for that committed effect before checking hide/reveal ownership.
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      await h.tick();
+      const reference = h.api.data;
+      const generation = h.api.transcriptRefreshGeneration;
+      h.equal(h.timers.size, state === "running" ? 1 : 0, "initial active-only eligibility");
+      await h.render({ suspend: true });
+      h.check(document.querySelector("[data-test-fallback]"), "Suspense fallback actually commits");
+      await h.render({ suspend: false });
+      h.equal(document.querySelector("[data-test-fallback]"), null, "same-root reveal commits");
+      h.equal(h.api.data, reference, "reveal retains the published snapshot");
+      h.equal(h.api.loading, false, "known snapshot reconnect is quiet");
+      h.equal(h.timers.size, state === "running" ? 1 : 0, "active-only polling survives reveal");
+      h.equal(h.requests.length, 2, "reconnect refresh starts even without passive-effect replay");
+      await h.respond(1, h.tree(state, { polledAt: 2 }));
+      h.equal(h.api.data, reference, "equivalent reconnect retains reference");
+      h.equal(h.api.transcriptRefreshGeneration, generation + (state === "running" ? 1 : 0), "reconnect preserves generation policy");
+    }, state,
+  ]),
+  ["same-root reveal replaces a pending initial GET invalidated by Suspense hide", async () => {
+    const h = window.h;
+    await h.render({ treeOpen: false });
+    await h.render({ suspend: true });
+    h.check(document.querySelector("[data-test-fallback]"), "fallback commits while initial GET is pending");
+    await h.respond(0, h.tree("complete"));
+    await h.render({ suspend: false });
+    h.equal(h.requests.length, 2, "reveal restarts invalidated initial request");
+    h.equal(h.api.data, null, "hidden response cannot publish");
+    h.equal(h.api.loading, true, "replacement remains foreground");
+    await h.respond(1, h.tree("complete"));
+    h.equal(h.api.data.nodes[0].state, "complete", "replacement publishes fresh snapshot");
+    h.equal(h.api.loading, false, "replacement completes loading");
+  }],
   ["an uncommitted suspended root render cannot invalidate the visible root request", async () => {
     const h = window.h;
     await h.render({ treeOpen: false });

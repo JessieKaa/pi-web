@@ -195,22 +195,31 @@ export function useSubagentTree(input: {
   useLayoutEffect(() => {
     // Async ownership follows committed roots. A suspended/aborted render of a
     // different root must not invalidate requests belonging to the visible one.
+    const reconnecting = epochRef.current > 0 && stateRef.current.rootId === rootId;
     epochRef.current += 1;
     rootRef.current = rootId;
     mountedRef.current = true;
     inFlightRef.current = null;
-    dataRef.current = null;
-    receivedSnapshotRef.current = null;
-    publishedSequenceRef.current = 0;
-    publish({ ...emptyState(rootId), transcriptRefreshGeneration: stateRef.current.transcriptRefreshGeneration });
+    if (stateRef.current.rootId !== rootId) {
+      dataRef.current = null;
+      receivedSnapshotRef.current = null;
+      publishedSequenceRef.current = 0;
+      publish({ ...emptyState(rootId), transcriptRefreshGeneration: stateRef.current.transcriptRefreshGeneration });
+    }
+    // Suspense reconnects layout effects without replaying unchanged passive
+    // effects. Keep this root's snapshot/active eligibility and replace any
+    // invalidated request; an empty snapshot or pending foreground retains loading.
+    if (reconnecting && rootId) {
+      void requestRefresh(!dataRef.current || stateRef.current.loading);
+    }
     return () => {
       epochRef.current += 1;
       mountedRef.current = false;
       inFlightRef.current = null;
-      dataRef.current = null;
-      receivedSnapshotRef.current = null;
+      // Retain same-root snapshots across a hide/reveal. True unmounts release
+      // these refs with the hook, and a different committed root clears them above.
     };
-  }, [rootId, publish]);
+  }, [rootId, publish, requestRefresh]);
 
   // Immediate refresh on root change, independent of polling eligibility.
   useEffect(() => {
