@@ -1477,6 +1477,8 @@ export function ChatWindow({ session, sessionRunning, newSessionCwd, newSessionD
               streamingMessage={streamState.streamingMessage}
               scrollContainer={scrollContainerRef}
               messageRefs={messageRefs}
+              refRevision={plan}
+              windowRevision={visibleCount}
               onRevealHistory={revealHistoryForMinimap}
             />
           </Suspense>

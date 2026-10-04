@@ -20,6 +20,9 @@ interface Props {
   scrollContainer: RefObject<HTMLDivElement | null>;
   messageRefs: RefObject<(HTMLDivElement | null)[]>;
   onRevealHistory: () => void;
+  /** Stable owner plan and reveal window; neither changes on ordinary live deltas. */
+  refRevision?: object;
+  windowRevision?: number;
 }
 
 const MINIMAP_WIDTH = 36;
@@ -37,6 +40,8 @@ interface AssistantPreview {
 interface TurnInfo {
   userMessage: UserMessage;
   userEntryId?: string;
+  userPreview: string;
+  userOrdinal: number;
   assistantPreviews: AssistantPreview[];
   scrollTop: number | null;
 }
@@ -247,10 +252,12 @@ export function ChatMinimap({
   scrollContainer,
   messageRefs,
   onRevealHistory,
+  refRevision,
+  windowRevision,
 }: Props) {
   const { t } = useI18n();
   const [visible, setVisible] = useState(false);
-  const [allNodes, setAllNodes] = useState<NodeInfo[]>([]);
+  const [measuredNodes, setMeasuredNodes] = useState<NodeInfo[]>([]);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [minimapHeight, setMinimapHeight] = useState(600);
   const [minimapHovered, setMinimapHovered] = useState(false);
@@ -271,14 +278,63 @@ export function ChatMinimap({
   } | null>(null);
   const pendingNavigationRef = useRef<NavigationRequest | null>(null);
 
-  const allMessages = useMemo(
-    () => (streamingMessage ? [...messages, streamingMessage] : messages) as (AgentMessage | Partial<AgentMessage>)[],
-    [messages, streamingMessage],
-  );
-  const allMessagesRef = useRef(allMessages);
-  allMessagesRef.current = allMessages;
+  // Descriptions are transcript-local and independent of geometry/live deltas.
+  const historyTurns = useMemo(() => {
+    const turns: TurnInfo[] = [];
+    let ordinal = 0;
+    let currentTurn: TurnInfo | null = null;
+    for (const [index, message] of messages.entries()) {
+      if (message.role !== "user" && message.role !== "assistant") continue;
+      const userOrdinal = ordinal++;
+      if (message.role === "user") {
+        currentTurn = {
+          userMessage: message as UserMessage,
+          userEntryId: entryIds?.[index],
+          userPreview: getUserPreview(message as UserMessage),
+          userOrdinal,
+          assistantPreviews: [],
+          scrollTop: null,
+        };
+        turns.push(currentTurn);
+      } else if (currentTurn) {
+        const markdown = getAssistantAnswerMarkdown(message);
+        if (markdown) currentTurn.assistantPreviews.push({
+          markdown, sourceMessage: message, sourceEntryId: entryIds?.[index],
+        });
+      }
+    }
+    return turns;
+  }, [messages, entryIds]);
+  const historyTurnsRef = useRef(historyTurns);
+  historyTurnsRef.current = historyTurns;
+  const livePreview = useMemo(() => {
+    if (!streamingMessage) return null;
+    const markdown = getAssistantAnswerMarkdown(streamingMessage);
+    return markdown ? { markdown, sourceMessage: streamingMessage } : null;
+  }, [streamingMessage]);
+  const allNodes = useMemo(() => {
+    if (!livePreview || measuredNodes.length === 0) return measuredNodes;
+    const last = measuredNodes[measuredNodes.length - 1];
+    return [...measuredNodes.slice(0, -1), {
+      ...last,
+      targetTurn: {
+        ...last.targetTurn,
+        assistantPreviews: [...last.targetTurn.assistantPreviews, livePreview],
+      },
+    }];
+  }, [measuredNodes, livePreview]);
+  allNodesRef.current = allNodes;
+
+  // Only materialize navigation sources on navigation/measurement, not each delta.
+  const sourcesRef = useRef({ messages, streamingMessage });
+  sourcesRef.current = { messages, streamingMessage };
+  const getNavigationSources = useCallback(() => {
+    const { messages, streamingMessage } = sourcesRef.current;
+    return streamingMessage ? [...messages, streamingMessage] : messages;
+  }, []);
   const entryIdsRef = useRef(entryIds);
   entryIdsRef.current = entryIds;
+  const hasStreamingMessage = Boolean(streamingMessage);
 
   const nodeLayout = useMemo(
     () => layoutNodes(allNodes, minimapHeight),
@@ -337,7 +393,7 @@ export function ChatMinimap({
 
   const performNavigation = useCallback((request: NavigationRequest, nodes = allNodesRef.current): boolean => {
     const scrollEl = scrollContainer.current;
-    const target = getConnectedMessageElement(allMessagesRef.current, messageRefs.current, request.source, request.sourceEntryId, entryIdsRef.current);
+    const target = getConnectedMessageElement(getNavigationSources(), messageRefs.current, request.source, request.sourceEntryId, entryIdsRef.current);
     if (!scrollEl || !target) return false;
     const element = getNavigationTarget(target.element, target.ordinal, request.headingIndex);
     const node = nodes.find((candidate) => request.userEntryId === undefined
@@ -348,7 +404,7 @@ export function ChatMinimap({
       - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop;
     scrollEl.scrollTo({ top: Math.max(0, targetTop - scrollEl.clientHeight * 0.3), behavior: request.behavior });
     return true;
-  }, [lockActiveNode, messageRefs, scrollContainer]);
+  }, [getNavigationSources, lockActiveNode, messageRefs, scrollContainer]);
 
   const measureThrottleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const measureNodes = useCallback(() => {
@@ -361,60 +417,33 @@ export function ChatMinimap({
 
       const refs = messageRefs.current;
       const containerRect = scrollEl.getBoundingClientRect();
-      const turns: TurnInfo[] = [];
-      let refIndex = 0;
-      let currentTurn: TurnInfo | null = null;
-
-      for (const [messageIndex, message] of allMessagesRef.current.entries()) {
-        if (message.role !== "user" && message.role !== "assistant") continue;
-        const refElement = refs[refIndex];
+      const turns = historyTurnsRef.current.map((turn) => {
+        const refElement = refs[turn.userOrdinal];
         const element = refElement?.isConnected ? refElement : null;
-        refIndex++;
-
-        if (message.role === "user") {
-          currentTurn = null;
-          const elementRect = element?.getBoundingClientRect();
-          currentTurn = {
-            userMessage: message as UserMessage,
-            userEntryId: entryIdsRef.current?.[messageIndex],
-            assistantPreviews: [],
-            scrollTop: elementRect
-              ? elementRect.top - containerRect.top + scrollEl.scrollTop
-              : null,
-          };
-          turns.push(currentTurn);
-          continue;
-        }
-
-        if (!currentTurn) continue;
-        const answerMarkdown = getAssistantAnswerMarkdown(message);
-        if (answerMarkdown) {
-          currentTurn.assistantPreviews.push({
-            markdown: answerMarkdown,
-            sourceMessage: message,
-            sourceEntryId: entryIdsRef.current?.[messageIndex],
-          });
-        }
-      }
+        const rect = element?.getBoundingClientRect();
+        return {
+          ...turn,
+          scrollTop: rect ? rect.top - containerRect.top + scrollEl.scrollTop : null,
+        };
+      });
 
       const nextNodes = createTurnNodes(turns);
       if (minimapEl) setMinimapHeight(minimapEl.clientHeight);
-      allNodesRef.current = nextNodes;
-      setAllNodes(nextNodes);
+      setMeasuredNodes(nextNodes);
       setVisible(scrollEl.scrollHeight - scrollEl.clientHeight > 20);
       syncActiveNode(scrollEl, nextNodes);
 
       const pendingNavigation = pendingNavigationRef.current;
       if (pendingNavigation && (
         performNavigation(pendingNavigation, nextNodes)
-        || getSourceOrdinal(allMessagesRef.current, pendingNavigation.source, pendingNavigation.sourceEntryId, entryIdsRef.current) === null
+        || getSourceOrdinal(getNavigationSources(), pendingNavigation.source, pendingNavigation.sourceEntryId, entryIdsRef.current) === null
       )) {
         // A replaced live source or a different session must not leave a stale
         // request waiting to navigate an unrelated future ref.
         pendingNavigationRef.current = null;
       }
     }, 150);
-  }, [messageRefs, performNavigation, scrollContainer, syncActiveNode]);
+  }, [getNavigationSources, messageRefs, performNavigation, scrollContainer, syncActiveNode]);
 
   useEffect(() => {
     const el = scrollContainer.current;
@@ -444,7 +473,7 @@ export function ChatMinimap({
   }, [measureNodes, scrollContainer, updateScroll]);
 
   const committedTargetsRef = useRef<{
-    messages: typeof allMessages;
+    messages: typeof messages;
     entryIds: typeof entryIds;
     elements: (HTMLDivElement | null)[];
     minimap: HTMLDivElement | null;
@@ -453,12 +482,15 @@ export function ChatMinimap({
     const previous = committedTargetsRef.current;
     const elements = messageRefs.current.map((element) => element?.isConnected ? element : null);
     const minimap = containerRef.current;
-    if (previous?.messages === allMessages && previous.entryIds === entryIds && previous.minimap === minimap
+    if (previous?.messages === messages && previous.entryIds === entryIds && previous.minimap === minimap
       && sameNavigationRefs(previous.elements, elements)) return;
-    committedTargetsRef.current = { messages: allMessages, entryIds, elements, minimap };
+    committedTargetsRef.current = { messages, entryIds, elements, minimap };
     measureNodes();
     updateScroll();
-  });
+  // Owner revisions cover same-height replacements and reveal commits. Legacy
+  // callers still recheck on transcript/entry identity or live presence changes.
+  }, [messages, entryIds, hasStreamingMessage, refRevision, windowRevision, visible,
+    messageRefs, measureNodes, updateScroll]);
 
   const navigate = useCallback((request: NavigationRequest) => {
     // Never trust a cached element or scrollTop: refs may have moved parents or
@@ -704,7 +736,7 @@ export function ChatMinimap({
                     }}
                   >
                     <span className={styles.userText}>
-                      {getUserPreview(node.targetTurn.userMessage)}
+                      {node.targetTurn.userPreview}
                     </span>
                   </button>
 
