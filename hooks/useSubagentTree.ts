@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { sameSubagentTreeSnapshot } from "@/lib/subagent-snapshot";
 import type { SubagentLifecycleState, SubagentTreeNode, SubagentTreeResponse, SubagentControlResponse } from "@/lib/api-types";
 
 // ============================================================================
@@ -25,9 +26,12 @@ export function shouldPollSubagents(input: {
 
 export function hasActiveDescendant(nodes: SubagentTreeNode[] | undefined): boolean {
   if (!nodes) return false;
-  for (const node of nodes) {
-    if (ACTIVE_STATES.has(node.state)) return true;
-    if (hasActiveDescendant(node.children)) return true;
+  const pending = [nodes];
+  while (pending.length) {
+    for (const node of pending.pop()!) {
+      if (ACTIVE_STATES.has(node.state)) return true;
+      if (node.children.length) pending.push(node.children);
+    }
   }
   return false;
 }
@@ -53,6 +57,19 @@ interface ControlErrorBody {
   error?: string;
 }
 
+interface TreeState {
+  rootId: string | null;
+  data: SubagentTreeResponse | null;
+  loading: boolean;
+  stale: boolean;
+  error: string | null;
+  transcriptRefreshGeneration: number;
+}
+
+function emptyState(rootId: string | null): TreeState {
+  return { rootId, data: null, loading: false, stale: false, error: null, transcriptRefreshGeneration: 0 };
+}
+
 export function useSubagentTree(input: {
   rootId: string | null;
   treeOpen: boolean;
@@ -67,107 +84,144 @@ export function useSubagentTree(input: {
   control(action: "steer" | "interrupt", childSessionId: string, message?: string): Promise<void>;
 } {
   const { rootId, treeOpen, childSelected } = input;
-  const [data, setData] = useState<SubagentTreeResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [stale, setStale] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [transcriptRefreshGeneration, setTranscriptRefreshGeneration] = useState(0);
-
-  const generationRef = useRef(0);
-  const inFlightRef = useRef<Promise<void> | null>(null);
+  const [state, setState] = useState<TreeState>(() => emptyState(rootId));
+  const stateRef = useRef(state);
   const dataRef = useRef<SubagentTreeResponse | null>(null);
-  dataRef.current = data;
+  // The latest received packet is private: polledAt is not a UI publication.
+  const receivedSnapshotRef = useRef<SubagentTreeResponse | null>(null);
+  const rootRef = useRef(rootId);
+  rootRef.current = rootId;
+  const epochRef = useRef(0);
+  const mountedRef = useRef(false);
+  const sequenceRef = useRef(0);
+  const publishedSequenceRef = useRef(0);
+  const inFlightRef = useRef<{ promise: Promise<void> } | null>(null);
 
-  const refresh = useCallback(async (): Promise<void> => {
-    if (!rootId) return;
-    // Coalesce concurrent refreshes: one in-flight fetch serves all callers.
-    if (inFlightRef.current) return inFlightRef.current;
-    const generation = ++generationRef.current;
-    setLoading(true);
-    inFlightRef.current = (async () => {
+  // Do not even schedule a React update for an identical idle background poll.
+  // Keep this ref authoritative between packets, not dependent on render timing.
+  const publish = useCallback((patch: Partial<TreeState>): void => {
+    const previous = stateRef.current;
+    const next = { ...previous, ...patch };
+    if (next.rootId === previous.rootId && next.data === previous.data &&
+        next.loading === previous.loading && next.stale === previous.stale &&
+        next.error === previous.error &&
+        next.transcriptRefreshGeneration === previous.transcriptRefreshGeneration) return;
+    stateRef.current = next;
+    setState(next);
+  }, []);
+
+  // GET and POST successes use exactly the same publication policy. Generation
+  // advances on every active packet and the final terminal packet, even if the
+  // business snapshot is reused. Its polledAt remains the last published value.
+  const adoptSnapshot = useCallback((tree: SubagentTreeResponse, sequence: number): void => {
+    const transcriptRefreshGeneration = nextTranscriptGeneration(
+      dataRef.current, tree, stateRef.current.transcriptRefreshGeneration,
+    );
+    const data = sameSubagentTreeSnapshot(dataRef.current, tree) ? dataRef.current : tree;
+    receivedSnapshotRef.current = tree;
+    dataRef.current = data;
+    publishedSequenceRef.current = sequence;
+    publish({ data, transcriptRefreshGeneration, stale: false, error: null });
+  }, [publish]);
+
+  const requestRefresh = useCallback(async (foreground: boolean): Promise<void> => {
+    if (!mountedRef.current || !rootId || rootRef.current !== rootId) return;
+    // A manual refresh joining a background GET still gets foreground feedback.
+    if (foreground) publish({ loading: true });
+    if (inFlightRef.current) return inFlightRef.current.promise;
+    const epoch = epochRef.current;
+    const sequence = ++sequenceRef.current;
+    const isRootCurrent = () => epoch === epochRef.current && rootId === rootRef.current;
+    const isCurrent = () => isRootCurrent() && sequence >= publishedSequenceRef.current;
+    // Register ownership before fetch, including the synchronous-throw case.
+    const request = { promise: Promise.resolve() };
+    inFlightRef.current = request;
+    request.promise = (async () => {
       try {
         const response = await fetch(`/api/agent/${encodeURIComponent(rootId)}/subagents`, {
           cache: "no-store",
         });
-        if (generation !== generationRef.current) return; // stale response
+        if (!isCurrent()) return;
         if (response.status === 504) {
           const body = await response.json().catch(() => ({})) as {
             fallback?: SubagentTreeResponse;
             busy?: boolean;
           };
+          if (!isCurrent()) return;
           const fallback = body.fallback ?? null;
           const busy = body.busy === true;
-          setData((previous) => {
-            // Keep the last live snapshot; adopt the durable fallback only when
-            // there is nothing newer to preserve.
-            if (previous) return previous;
-            return fallback;
-          });
-          // A busy parent often misses the 3s RPC window; keep polling quietly.
-          setStale(!busy);
-          setError(busy ? null : "subagent status timeout");
+          // Timeout packets are not successes: seed a durable fallback only
+          // when empty and do not advance transcript generation.
+          if (!dataRef.current && fallback) {
+            dataRef.current = fallback;
+            receivedSnapshotRef.current = fallback;
+            publishedSequenceRef.current = sequence;
+            publish({ data: fallback });
+          }
+          publish({ stale: !busy, error: busy ? null : "subagent status timeout" });
           return;
         }
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const tree = await response.json() as SubagentTreeResponse;
-        if (generation !== generationRef.current) return;
-        // The generation bump must stay outside the state updater (pure updaters).
-        setTranscriptRefreshGeneration((current) => nextTranscriptGeneration(dataRef.current, tree, current));
-        setData(tree);
-        setStale(false);
-        setError(null);
+        if (!isCurrent()) return;
+        adoptSnapshot(tree, sequence);
       } catch (refreshError) {
-        if (generation !== generationRef.current) return;
-        setStale(true);
-        setError(refreshError instanceof Error ? refreshError.message : String(refreshError));
+        if (!isCurrent()) return;
+        publish({ stale: true, error: refreshError instanceof Error ? refreshError.message : String(refreshError) });
       } finally {
-        if (generation === generationRef.current) setLoading(false);
+        // A newer POST can supersede this GET, but must not strand its spinner.
+        if (inFlightRef.current === request) {
+          inFlightRef.current = null;
+          if (isRootCurrent()) publish({ loading: false });
+        }
       }
     })();
-    const pending = inFlightRef.current;
-    void pending.finally(() => {
-      if (inFlightRef.current === pending) inFlightRef.current = null;
-    });
-    return pending;
-  }, [rootId]);
+    return request.promise;
+  }, [rootId, publish, adoptSnapshot]);
 
+  // Public/manual refresh always retains the foreground contract.
+  const refresh = useCallback((): Promise<void> => requestRefresh(true), [requestRefresh]);
+
+  // Mask old-root state during render as well as invalidating asynchronous work
+  // in the effect. Cleanup invalidates requests on unmount/StrictMode remount.
+  const visible = state.rootId === rootId ? state : {
+    ...emptyState(rootId), transcriptRefreshGeneration: state.transcriptRefreshGeneration,
+  };
   const pollEligible = shouldPollSubagents({
     treeOpen,
     childSelected,
-    hasActiveDescendant: hasActiveDescendant(data?.nodes),
+    hasActiveDescendant: hasActiveDescendant(visible.data?.nodes),
   });
 
-  // Invalidate any in-flight request for a previous root and clear its visible
-  // state so stale responses can never publish for the newly selected root.
   useEffect(() => {
-    generationRef.current += 1;
+    epochRef.current += 1;
+    mountedRef.current = true;
     inFlightRef.current = null;
     dataRef.current = null;
-    setData(null);
-    setStale(false);
-    setError(null);
-  }, [rootId]);
+    receivedSnapshotRef.current = null;
+    publishedSequenceRef.current = 0;
+    publish({ ...emptyState(rootId), transcriptRefreshGeneration: stateRef.current.transcriptRefreshGeneration });
+    return () => {
+      epochRef.current += 1;
+      mountedRef.current = false;
+      inFlightRef.current = null;
+      dataRef.current = null;
+      receivedSnapshotRef.current = null;
+    };
+  }, [rootId, publish]);
 
-  // Immediate refresh on root change; a single interval while eligible.
+  // Immediate refresh on root change, independent of polling eligibility.
   useEffect(() => {
-    if (!rootId) return;
-    void refresh();
-    if (!pollEligible) return;
+    if (rootId) void refresh();
+  }, [rootId, refresh]);
+
+  useEffect(() => {
+    if (!rootId || !pollEligible) return;
     const timer = setInterval(() => {
-      void refresh();
+      void requestRefresh(false);
     }, SUBAGENT_POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [rootId, pollEligible, refresh]);
-
-  // The server's POST response carries the post-control tree; adopt it directly
-  // instead of issuing a second GET. Transcript generation advances exactly as
-  // a successful refresh would.
-  const adoptSnapshot = useCallback((tree: SubagentTreeResponse): void => {
-    setTranscriptRefreshGeneration((current) => nextTranscriptGeneration(dataRef.current, tree, current));
-    setData(tree);
-    setStale(false);
-    setError(null);
-  }, []);
+  }, [rootId, pollEligible, requestRefresh]);
 
   const control = useCallback(async (
     action: "steer" | "interrupt",
@@ -175,6 +229,10 @@ export function useSubagentTree(input: {
     message?: string,
   ): Promise<void> => {
     if (!rootId) throw new Error("No subagent root session");
+    if (!mountedRef.current || rootRef.current !== rootId) return;
+    const epoch = epochRef.current;
+    const sequence = ++sequenceRef.current;
+    const isRootCurrent = () => epoch === epochRef.current && rootId === rootRef.current;
     const response = await fetch(`/api/agent/${encodeURIComponent(rootId)}/subagents`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -188,21 +246,23 @@ export function useSubagentTree(input: {
     if (!response.ok || body.error) {
       throw new Error(body.error ?? `HTTP ${response.status}`);
     }
+    if (!isRootCurrent()) return;
     // The server response is authoritative; never mutate lifecycle locally.
     const controlBody = body as SubagentControlResponse;
     if (controlBody.data.tree) {
-      adoptSnapshot(controlBody.data.tree);
+      if (sequence < publishedSequenceRef.current) return;
+      adoptSnapshot(controlBody.data.tree, sequence);
     } else {
       await refresh();
     }
   }, [rootId, refresh, adoptSnapshot]);
 
   return {
-    data,
-    loading,
-    stale,
-    error,
-    transcriptRefreshGeneration,
+    data: visible.data,
+    loading: visible.loading,
+    stale: visible.stale,
+    error: visible.error,
+    transcriptRefreshGeneration: visible.transcriptRefreshGeneration,
     refresh,
     control,
   };
