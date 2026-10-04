@@ -89,7 +89,7 @@ test("keeps an explicit sentinel click immediate and prevents a follow-up auto p
 
 test("keeps transcript loading, source ref ordinals, and branch controls in the memoized renderer", () => {
   assert.match(historySource, /ref=\{sentinelRef\}/);
-  assert.match(historySource, /item\.refIndex/);
+  assert.match(historySource, /getRefIndices\(item\)/);
   assert.match(historySource, /onFork=\{isSubagentMode \|\| sessionBusy \|\| isNew/);
   assert.match(historySource, /onNavigate=\{isSubagentMode \|\| sessionBusy \? undefined : handleNavigate\}/);
   assert.match(historySource, /extractTurnWrittenFiles\(item\.turnContent, toolResultsMap, messageCwd\)/);

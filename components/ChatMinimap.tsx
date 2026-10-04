@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useRef, useState, useCallback, useMemo, type RefObject } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, type RefObject } from "react";
 import ReactMarkdown, { type Options as ReactMarkdownOptions } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import {
@@ -11,9 +11,11 @@ import { useI18n } from "@/hooks/useI18n";
 import { splitFinalAssistantBlocks } from "@/lib/message-display";
 import type { AgentMessage, AssistantMessage, TextContent, UserMessage } from "@/lib/types";
 import styles from "./ChatMinimap.module.css";
+import { getConnectedMessageElement, getNavigationTarget, getSourceOrdinal, sameNavigationRefs, type NavigationSource } from "./chat-navigation";
 
 interface Props {
   messages: AgentMessage[];
+  entryIds?: string[];
   streamingMessage: Partial<AgentMessage> | null;
   scrollContainer: RefObject<HTMLDivElement | null>;
   messageRefs: RefObject<(HTMLDivElement | null)[]>;
@@ -28,13 +30,24 @@ const NAVIGATION_ACTIVE_LOCK_MS = 1600;
 
 interface AssistantPreview {
   markdown: string;
-  element: HTMLDivElement | null;
+  sourceMessage: AgentMessage | Partial<AgentMessage>;
+  sourceEntryId?: string;
 }
 
 interface TurnInfo {
   userMessage: UserMessage;
+  userEntryId?: string;
   assistantPreviews: AssistantPreview[];
   scrollTop: number | null;
+}
+
+interface NavigationRequest {
+  userMessage: UserMessage;
+  userEntryId?: string;
+  source: NavigationSource;
+  sourceEntryId?: string;
+  headingIndex?: number;
+  behavior: ScrollBehavior;
 }
 
 interface NodeInfo {
@@ -52,7 +65,7 @@ function getUserPreview(message: UserMessage): string {
     .trim();
 }
 
-function getAssistantAnswerMarkdown(message: AgentMessage | Partial<AgentMessage>): string {
+export function getAssistantAnswerMarkdown(message: AgentMessage | Partial<AgentMessage>): string {
   if (message.role !== "assistant") return "";
   const { answerBlocks } = splitFinalAssistantBlocks(message as AssistantMessage);
   return answerBlocks
@@ -229,6 +242,7 @@ function layoutNodes(allNodes: NodeInfo[], minimapHeight: number): NodeLayout {
 
 export function ChatMinimap({
   messages,
+  entryIds,
   streamingMessage,
   scrollContainer,
   messageRefs,
@@ -252,13 +266,10 @@ export function ChatMinimap({
   const previewBoxRef = useRef<HTMLDivElement>(null);
   const previewItemRefs = useRef(new Map<number, HTMLDivElement>());
   const previewHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const activeNodeLockRef = useRef<{ index: number; until: number } | null>(null);
-  const pendingNavigationRef = useRef<{
-    nodeIndex: number;
-    target: "user" | "assistant" | "heading";
-    assistantIndex?: number;
-    headingIndex?: number;
+  const activeNodeLockRef = useRef<{
+    index: number; until: number; userMessage: UserMessage; userEntryId?: string;
   } | null>(null);
+  const pendingNavigationRef = useRef<NavigationRequest | null>(null);
 
   const allMessages = useMemo(
     () => (streamingMessage ? [...messages, streamingMessage] : messages) as (AgentMessage | Partial<AgentMessage>)[],
@@ -266,6 +277,8 @@ export function ChatMinimap({
   );
   const allMessagesRef = useRef(allMessages);
   allMessagesRef.current = allMessages;
+  const entryIdsRef = useRef(entryIds);
+  entryIdsRef.current = entryIds;
 
   const nodeLayout = useMemo(
     () => layoutNodes(allNodes, minimapHeight),
@@ -274,19 +287,27 @@ export function ChatMinimap({
   const { nodes: positionedNodes, gap: nodeGap } = nodeLayout;
   nodeLayoutRef.current = nodeLayout;
 
-  const lockActiveNode = useCallback((index: number) => {
+  const lockActiveNode = useCallback((node: NodeInfo) => {
     activeNodeLockRef.current = {
-      index,
+      index: node.index,
       until: Date.now() + NAVIGATION_ACTIVE_LOCK_MS,
+      userMessage: node.targetTurn.userMessage,
+      userEntryId: node.targetTurn.userEntryId,
     };
-    setActiveIndex(index);
+    setActiveIndex(node.index);
   }, []);
 
   const syncActiveNode = useCallback((scrollEl: HTMLDivElement, nextNodes: NodeInfo[]) => {
     const activeLock = activeNodeLockRef.current;
     if (activeLock && Date.now() < activeLock.until) {
-      setActiveIndex(activeLock.index);
-      return;
+      const lockedNode = nextNodes.find((node) => activeLock.userEntryId === undefined
+        ? node.targetTurn.userMessage === activeLock.userMessage
+        : node.targetTurn.userEntryId === activeLock.userEntryId);
+      if (lockedNode) {
+        activeLock.index = lockedNode.index;
+        setActiveIndex(lockedNode.index);
+        return;
+      }
     }
     activeNodeLockRef.current = null;
 
@@ -314,6 +335,21 @@ export function ChatMinimap({
     syncActiveNode(scrollEl, currentNodes);
   }, [scrollContainer, syncActiveNode]);
 
+  const performNavigation = useCallback((request: NavigationRequest, nodes = allNodesRef.current): boolean => {
+    const scrollEl = scrollContainer.current;
+    const target = getConnectedMessageElement(allMessagesRef.current, messageRefs.current, request.source, request.sourceEntryId, entryIdsRef.current);
+    if (!scrollEl || !target) return false;
+    const element = getNavigationTarget(target.element, target.ordinal, request.headingIndex);
+    const node = nodes.find((candidate) => request.userEntryId === undefined
+      ? candidate.targetTurn.userMessage === request.userMessage
+      : candidate.targetTurn.userEntryId === request.userEntryId);
+    if (node) lockActiveNode(node);
+    const targetTop = element.getBoundingClientRect().top
+      - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop;
+    scrollEl.scrollTo({ top: Math.max(0, targetTop - scrollEl.clientHeight * 0.3), behavior: request.behavior });
+    return true;
+  }, [lockActiveNode, messageRefs, scrollContainer]);
+
   const measureThrottleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const measureNodes = useCallback(() => {
     if (measureThrottleRef.current) return;
@@ -321,7 +357,7 @@ export function ChatMinimap({
       measureThrottleRef.current = null;
       const scrollEl = scrollContainer.current;
       const minimapEl = containerRef.current;
-      if (!scrollEl || !minimapEl) return;
+      if (!scrollEl) return;
 
       const refs = messageRefs.current;
       const containerRect = scrollEl.getBoundingClientRect();
@@ -329,9 +365,10 @@ export function ChatMinimap({
       let refIndex = 0;
       let currentTurn: TurnInfo | null = null;
 
-      for (const message of allMessagesRef.current) {
+      for (const [messageIndex, message] of allMessagesRef.current.entries()) {
         if (message.role !== "user" && message.role !== "assistant") continue;
-        const element = refs?.[refIndex];
+        const refElement = refs[refIndex];
+        const element = refElement?.isConnected ? refElement : null;
         refIndex++;
 
         if (message.role === "user") {
@@ -339,6 +376,7 @@ export function ChatMinimap({
           const elementRect = element?.getBoundingClientRect();
           currentTurn = {
             userMessage: message as UserMessage,
+            userEntryId: entryIdsRef.current?.[messageIndex],
             assistantPreviews: [],
             scrollTop: elementRect
               ? elementRect.top - containerRect.top + scrollEl.scrollTop
@@ -353,53 +391,30 @@ export function ChatMinimap({
         if (answerMarkdown) {
           currentTurn.assistantPreviews.push({
             markdown: answerMarkdown,
-            element,
+            sourceMessage: message,
+            sourceEntryId: entryIdsRef.current?.[messageIndex],
           });
         }
       }
 
       const nextNodes = createTurnNodes(turns);
-      setMinimapHeight(minimapEl.clientHeight);
+      if (minimapEl) setMinimapHeight(minimapEl.clientHeight);
       allNodesRef.current = nextNodes;
       setAllNodes(nextNodes);
       setVisible(scrollEl.scrollHeight - scrollEl.clientHeight > 20);
       syncActiveNode(scrollEl, nextNodes);
 
       const pendingNavigation = pendingNavigationRef.current;
-      const pendingNode = pendingNavigation
-        ? nextNodes[pendingNavigation.nodeIndex]
-        : null;
-      if (pendingNavigation && pendingNode) {
-        const assistant = pendingNavigation.assistantIndex === undefined
-          ? null
-          : pendingNode.targetTurn.assistantPreviews[pendingNavigation.assistantIndex];
-        let targetTop: number | null = pendingNode.targetTurn.scrollTop;
-        if (pendingNavigation.target === "assistant") {
-          const assistantRect = assistant?.element?.getBoundingClientRect();
-          targetTop = assistantRect
-            ? assistantRect.top - containerRect.top + scrollEl.scrollTop
-            : null;
-        } else if (pendingNavigation.target === "heading") {
-          const heading = (
-            pendingNavigation.headingIndex === undefined
-              ? null
-              : assistant?.element
-                ?.querySelectorAll<HTMLElement>("h1, h2, h3")
-                .item(pendingNavigation.headingIndex)
-          );
-          const headingRect = heading?.getBoundingClientRect();
-          targetTop = headingRect
-            ? headingRect.top - containerRect.top + scrollEl.scrollTop
-            : null;
-        }
-        if (targetTop === null) return;
+      if (pendingNavigation && (
+        performNavigation(pendingNavigation, nextNodes)
+        || getSourceOrdinal(allMessagesRef.current, pendingNavigation.source, pendingNavigation.sourceEntryId, entryIdsRef.current) === null
+      )) {
+        // A replaced live source or a different session must not leave a stale
+        // request waiting to navigate an unrelated future ref.
         pendingNavigationRef.current = null;
-        lockActiveNode(pendingNode.index);
-        const targetOffset = scrollEl.clientHeight * 0.3;
-        scrollEl.scrollTo({ top: Math.max(0, targetTop - targetOffset), behavior: "smooth" });
       }
     }, 150);
-  }, [lockActiveNode, messageRefs, scrollContainer, syncActiveNode]);
+  }, [messageRefs, performNavigation, scrollContainer, syncActiveNode]);
 
   useEffect(() => {
     const el = scrollContainer.current;
@@ -428,54 +443,50 @@ export function ChatMinimap({
     };
   }, [measureNodes, scrollContainer, updateScroll]);
 
-  useEffect(() => {
-    const timeout = setTimeout(() => {
-      measureNodes();
-      updateScroll();
-    }, 50);
-    return () => clearTimeout(timeout);
-  }, [messages.length, measureNodes, updateScroll]);
+  const committedTargetsRef = useRef<{
+    messages: typeof allMessages;
+    entryIds: typeof entryIds;
+    elements: (HTMLDivElement | null)[];
+    minimap: HTMLDivElement | null;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const previous = committedTargetsRef.current;
+    const elements = messageRefs.current.map((element) => element?.isConnected ? element : null);
+    const minimap = containerRef.current;
+    if (previous?.messages === allMessages && previous.entryIds === entryIds && previous.minimap === minimap
+      && sameNavigationRefs(previous.elements, elements)) return;
+    committedTargetsRef.current = { messages: allMessages, entryIds, elements, minimap };
+    measureNodes();
+    updateScroll();
+  });
+
+  const navigate = useCallback((request: NavigationRequest) => {
+    // Never trust a cached element or scrollTop: refs may have moved parents or
+    // been replaced without changing message count or ResizeObserver height.
+    if (performNavigation(request)) {
+      pendingNavigationRef.current = null;
+      return;
+    }
+    pendingNavigationRef.current = request;
+    onRevealHistory();
+    measureNodes();
+  }, [measureNodes, onRevealHistory, performNavigation]);
 
   const scrollToNode = useCallback((node: NodeInfo, behavior: ScrollBehavior) => {
-    const scrollEl = scrollContainer.current;
-    if (!scrollEl) return;
-    lockActiveNode(node.index);
-    if (node.targetTurn.scrollTop === null) {
-      pendingNavigationRef.current = { nodeIndex: node.index, target: "user" };
-      onRevealHistory();
-      return;
-    }
-    const targetTop = Math.max(
-      0,
-      node.targetTurn.scrollTop - scrollEl.clientHeight * 0.3,
-    );
-    scrollEl.scrollTo({ top: targetTop, behavior });
-  }, [lockActiveNode, onRevealHistory, scrollContainer]);
+    navigate({
+      userMessage: node.targetTurn.userMessage, userEntryId: node.targetTurn.userEntryId,
+      source: node.targetTurn.userMessage, sourceEntryId: node.targetTurn.userEntryId, behavior,
+    });
+  }, [navigate]);
 
   const scrollToAssistant = useCallback((node: NodeInfo, assistantIndex: number) => {
-    const scrollEl = scrollContainer.current;
-    if (!scrollEl) return;
-    const assistantElement = node.targetTurn.assistantPreviews[assistantIndex]?.element;
-    if (!assistantElement) {
-      pendingNavigationRef.current = {
-        nodeIndex: node.index,
-        target: "assistant",
-        assistantIndex,
-      };
-      onRevealHistory();
-      return;
-    }
-    const containerRect = scrollEl.getBoundingClientRect();
-    const assistantRect = assistantElement.getBoundingClientRect();
-    const targetTop = (
-      assistantRect.top
-      - containerRect.top
-      + scrollEl.scrollTop
-      - scrollEl.clientHeight * 0.3
-    );
-    lockActiveNode(node.index);
-    scrollEl.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
-  }, [lockActiveNode, onRevealHistory, scrollContainer]);
+    const assistant = node.targetTurn.assistantPreviews[assistantIndex];
+    if (!assistant) return;
+    navigate({
+      userMessage: node.targetTurn.userMessage, userEntryId: node.targetTurn.userEntryId,
+      source: assistant.sourceMessage, sourceEntryId: assistant.sourceEntryId, behavior: "smooth",
+    });
+  }, [navigate]);
 
   const findNearestNode = useCallback((ratio: number): NodeInfo | null => {
     const { nodes, gap, fillsHeight } = nodeLayoutRef.current;
@@ -501,32 +512,17 @@ export function ChatMinimap({
     assistantIndex: number,
     headingIndex: number,
   ) => {
-    const scrollEl = scrollContainer.current;
-    if (!scrollEl) return;
-    const answerElement = node.targetTurn.assistantPreviews[assistantIndex]?.element;
-    if (!answerElement) {
-      pendingNavigationRef.current = {
-        nodeIndex: node.index,
-        target: "heading",
-        assistantIndex,
-        headingIndex,
-      };
-      onRevealHistory();
-      return;
-    }
-    const heading = answerElement.querySelectorAll<HTMLElement>("h1, h2, h3").item(headingIndex);
-    if (!heading) return;
-    const containerRect = scrollEl.getBoundingClientRect();
-    const headingRect = heading.getBoundingClientRect();
-    const targetTop = (
-      headingRect.top
-      - containerRect.top
-      + scrollEl.scrollTop
-      - scrollEl.clientHeight * 0.3
-    );
-    lockActiveNode(node.index);
-    scrollEl.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
-  }, [lockActiveNode, onRevealHistory, scrollContainer]);
+    const assistant = node.targetTurn.assistantPreviews[assistantIndex];
+    if (!assistant) return;
+    navigate({
+      userMessage: node.targetTurn.userMessage,
+      userEntryId: node.targetTurn.userEntryId,
+      source: assistant.sourceMessage,
+      sourceEntryId: assistant.sourceEntryId,
+      headingIndex,
+      behavior: "smooth",
+    });
+  }, [navigate]);
 
   const cancelPreviewHide = useCallback(() => {
     if (!previewHideTimerRef.current) return;

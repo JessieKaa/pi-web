@@ -1,42 +1,65 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { createJiti } from "jiti";
 
+const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
+const { buildChatRenderPlan } = await jiti.import("../lib/chat-render-plan.ts");
 const chatSource = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
-const planSource = await readFile(new URL("../lib/chat-render-plan.ts", import.meta.url), "utf8");
-const boundarySource = await readFile(new URL("../lib/chat-segment-boundary.ts", import.meta.url), "utf8");
+const user = () => ({ role: "user", content: "work" });
+const assistant = (content) => ({ role: "assistant", content });
+const think = (value) => ({ type: "thinking", thinking: value });
+const text = (value) => ({ type: "text", text: value });
+const tool = () => ({ type: "toolCall", toolCallId: "call", toolName: "read", input: {} });
+const plan = (messages) => buildChatRenderPlan({
+  messages, entryIds: messages.map((_, index) => `entry-${index}`), isStreaming: false,
+});
+const allThinking = (items) => items.flatMap((item) => item.kind === "thinking"
+  ? [item] : item.kind === "process" ? allThinking(item.children) : []);
 
 test("renders contiguous completed thinking blocks through the extracted plan", () => {
-  assert.match(chatSource, /function ThinkingDetailsGroup\(/);
-  assert.match(chatSource, /const thinkingView = item\.segments\.length === 1 \?/);
+  const result = plan([user(), assistant([think("first"), think("second")]), assistant([text("answer")])]);
+  const groups = allThinking(result.items);
+  assert.equal(groups.length, 1);
+  assert.deepEqual(groups[0].segments.map((segment) => segment.block.thinking), ["first", "second"]);
+  assert.deepEqual(groups[0].segments.map((segment) => segment.blockIndex), [0, 1]);
   assert.match(chatSource, /<ThinkingDetailsGroup segments=\{item\.segments\}/);
-  assert.match(planSource, /const flushThinking = \(\) =>/);
-  assert.match(planSource, /thinkingSegments\.push\(/);
 });
 
-test("nests thinking disclosures inside a tool-process plan item", () => {
-  assert.match(planSource, /let hasToolProcess = false;/);
-  assert.match(planSource, /if \(hasToolProcess\) \{\s*processKey = `thinking-\$\{thinkingKey\}`;\s*processRefIndex \?\?= thinkingRefIndex;\s*processChildren\.push\(thinking\);/);
+test("nests adjacent tool-related thinking without requiring a whole-turn hasToolProcess flag", () => {
+  const result = plan([user(), assistant([think("inspect"), tool()]), assistant([text("answer")])]);
+  const process = result.items.find((item) => item.kind === "process");
+  assert.ok(process);
+  assert.deepEqual(process.children.map((item) => item.kind), ["thinking", "message"]);
+  assert.equal(process.children[0].segments[0].block.thinking, "inspect");
   assert.match(chatSource, /<ProcessDetailsGroup messageCount=\{item\.messageCount\}/);
-  assert.match(planSource, /if \(!hasToolProcess\) flushProcess\(\);/);
 });
 
-test("keeps thinking groups bounded by process and non-assistant messages", () => {
-  assert.match(planSource, /if \(processMessage\.role === "custom"\) \{\s*flushThinking\(\);/);
-  assert.match(planSource, /if \(processMessage\.role !== "assistant"\) \{\s*flushThinking\(\);/);
-  assert.match(planSource, /flushThinking\(\);\s*if \(processChildren\.length === 0\)/);
-  assert.match(planSource, /flushThinking\(\);\s*flushProcess\(\);/);
+test("pure thinking is independently displayed without a tool-process disclosure", () => {
+  const result = plan([user(), assistant([think("isolated")]), assistant([text("answer")])]);
+  assert.deepEqual(result.items.map((item) => item.kind), ["message", "thinking", "message"]);
+  assert.equal(result.items[1].segments[0].block.thinking, "isolated");
 });
 
-test("starts a new group when an extension continues after a final answer", () => {
-  assert.match(planSource, /import \{ hasFinalAssistantAnswer, isConversationSegmentAnchor \} from "\.\/chat-segment-boundary"/);
-  assert.match(boundarySource, /export function isConversationSegmentAnchor\(/);
-  assert.match(boundarySource, /message\.role === "custom" && index > 0 && hasFinalAssistantAnswer\(messages\[index - 1\]\)/);
-  assert.match(planSource, /while \(endIndex < messages\.length && !isConversationSegmentAnchor\(messages, endIndex\)\)/);
+test("thinking groups cannot cross non-assistant conversation anchors", () => {
+  const result = plan([
+    user(), assistant([think("before"), text("first answer")]),
+    { role: "custom", customType: "extension", content: "continue" },
+    assistant([think("after"), text("second answer")]),
+  ]);
+  const groups = allThinking(result.items);
+  assert.equal(groups.length, 2);
+  assert.deepEqual(groups.map((group) => group.segments.map((segment) => segment.block.thinking)), [["before"], ["after"]]);
+  const visibleCustom = result.items.find((item) => item.kind === "message" && item.sourceIndex === 2);
+  assert.ok(visibleCustom, "extension continuation after a final answer remains a new visible anchor");
 });
 
-test("keeps persisted process grouping independent of separate live-stream state", () => {
-  assert.doesNotMatch(planSource, /\bisLiveTail\b/);
-  assert.doesNotMatch(planSource, /\bhasStreamingContent\b/);
-  assert.doesNotMatch(planSource, /\blastAnchorIndex\b/);
+test("persisted process grouping remains independent of separate live-stream state", () => {
+  const messages = [user(), assistant([think("inspect"), tool()]), assistant([text("answer")])];
+  const persisted = plan(messages);
+  const streaming = buildChatRenderPlan({
+    messages, entryIds: messages.map((_, index) => `entry-${index}`), isStreaming: true,
+  });
+  assert.deepEqual(allThinking(streaming.items), allThinking(persisted.items));
+  assert.deepEqual(streaming.items.map((item) => item.kind), persisted.items.map((item) => item.kind));
 });

@@ -10,6 +10,9 @@ import { extractTurnWrittenFiles } from "@/lib/turn-written-files";
 import { buildChatRenderPlan, getAssistantMessageOverride, type ChatRenderPlan, type ChatRenderPlanItem, type MessagePlanItem, type ThinkingPlanItem, type ThinkingSegmentPlan } from "@/lib/chat-render-plan";
 import { buildQuotedSelection } from "@/lib/quoted-selection";
 import { MessageView, ThinkingBlock } from "./MessageView";
+import { splitFinalAssistantBlocks } from "@/lib/message-display";
+import { createMessageRefRegistry, getRefIndices, revealPlanItemCount } from "./chat-navigation";
+import { ChatNavigationRefOwner } from "./ChatNavigationRefOwner";
 import { isThinkingExpandedByDefault, THINKING_EXPANDED_EVENT } from "@/lib/thinking-expansion-preference";
 import { ChatInput, type ChatInputHandle } from "./ChatInput";
 import { ExtensionStatusBar } from "./ExtensionStatusBar";
@@ -292,7 +295,7 @@ function ThinkingDetailsGroup({ segments, cwd, onOpenFile }: {
       {expanded ? (
         <div style={{ borderTop: "1px solid var(--border)", background: "var(--bg-panel)" }}>
           {segments.map((segment, index) => (
-            <div key={`${segment.entryId ?? "thinking"}-${segment.messageIndex}-${segment.blockIndex}`} style={{ padding: "8px 10px", borderTop: index === 0 ? "none" : "1px solid var(--border)" }}>
+            <div key={`${segment.entryId ?? segment.messageIndex}-${segment.blockIndex}`} style={{ padding: "8px 10px", borderTop: index === 0 ? "none" : "1px solid var(--border)" }}>
               <ThinkingBlock
                 block={segment.block}
                 blockIndex={segment.blockIndex}
@@ -349,7 +352,7 @@ type HistoryTranscriptProps = {
   t: (key: string, params?: Record<string, string | number>) => string;
 };
 
-const HistoryTranscript = memo(function HistoryTranscript({
+export const HistoryTranscript = memo(function HistoryTranscript({
   messages,
   entryIds,
   plan,
@@ -375,24 +378,34 @@ const HistoryTranscript = memo(function HistoryTranscript({
   tokenSpeedEnabled,
   t,
 }: HistoryTranscriptProps) {
-  const attachVisibleRef = (sourceIndex: number, refIndex: number) => (element: HTMLDivElement | null) => {
-    messageRefs.current[refIndex] = element;
-    if (sourceIndex === plan.lastUserMessageIndex) {
-      (lastUserMsgRef as { current: HTMLDivElement | null }).current = element;
-    }
-  };
+  const registry = useMemo(() => createMessageRefRegistry(messageRefs, lastUserMsgRef), [messageRefs, lastUserMsgRef]);
+  const sourceOrdinals = useMemo(() => {
+    let ordinal = 0;
+    return messages.map((message) => message.role === "user" || message.role === "assistant" ? ordinal++ : undefined);
+  }, [messages]);
 
-  const renderMessage = (item: MessagePlanItem): ReactNode => {
+  const renderMessage = (item: MessagePlanItem, inProcess = false): ReactNode => {
     const sourceMessage = messages[item.sourceIndex]!;
+    const blockIndices = item.assistantBlockIndices;
     const message = sourceMessage.role === "assistant"
-      ? getAssistantMessageOverride(sourceMessage, item.assistantBlocks, item.omitUsage)
+      ? getAssistantMessageOverride(sourceMessage, item.assistantBlocks, item.omitUsage, item.omitStatus, blockIndices)
       : sourceMessage;
     const previousAssistantEntryId = message.role === "user"
       && item.sourceIndex > 0
       && messages[item.sourceIndex - 1]?.role === "assistant"
       ? entryIds[item.sourceIndex - 1]
       : undefined;
-    const keyPrefix = item.keyPrefix ?? "message";
+    // A fragment without a ref still needs an entry + block identity. Core
+    // supplies matching final/visible prefixes; this fallback also handles old plans.
+    const blockIndex = blockIndices?.[0]
+      ?? (sourceMessage.role === "assistant" && item.assistantBlocks?.[0] ? sourceMessage.content.indexOf(item.assistantBlocks[0]) : undefined);
+    const keyPrefix = item.keyPrefix ?? (blockIndex === undefined ? "message" : `message-${blockIndex}`);
+    const sourceOrdinal = sourceOrdinals[item.sourceIndex];
+    const answerBlocks = sourceMessage.role === "assistant" ? splitFinalAssistantBlocks(sourceMessage).answerBlocks : [];
+    const containsAnswer = sourceMessage.role === "assistant"
+      && answerBlocks.some((block) => blockIndices
+        ? blockIndices.includes(sourceMessage.content.indexOf(block))
+        : (item.assistantBlocks ?? sourceMessage.content).includes(block));
     const writtenFiles = item.turnContent
       ? extractTurnWrittenFiles(item.turnContent, toolResultsMap, messageCwd)
       : undefined;
@@ -417,11 +430,16 @@ const HistoryTranscript = memo(function HistoryTranscript({
         tokenSpeedEnabled={tokenSpeedEnabled}
       />
     );
-    if (item.attachRef === false || item.refIndex === undefined) return view;
     return (
-      <div key={`${keyPrefix}-${item.entryKey}`} ref={attachVisibleRef(item.sourceIndex, item.refIndex)}>
+      <ChatNavigationRefOwner
+        key={`${keyPrefix}-${item.entryKey}`}
+        registry={registry}
+        indices={inProcess ? [] : getRefIndices(item)}
+        isLastUser={!inProcess && item.sourceIndex === plan.lastUserMessageIndex}
+        answerOrdinal={containsAnswer && sourceOrdinal !== undefined ? sourceOrdinal : undefined}
+      >
         {view}
-      </div>
+      </ChatNavigationRefOwner>
     );
   };
 
@@ -437,24 +455,25 @@ const HistoryTranscript = memo(function HistoryTranscript({
     );
     if (inProcess) return thinkingView;
     return (
-      <div key={`thinking-standalone-${item.key}`} style={{ marginBottom: 16 }} ref={item.refIndex === undefined ? undefined : (element) => { messageRefs.current[item.refIndex!] = element; }}>
+      <ChatNavigationRefOwner key={`thinking-standalone-${item.key}`} registry={registry} indices={getRefIndices(item)} marginBottom={16}>
         {thinkingView}
-      </div>
+      </ChatNavigationRefOwner>
     );
   };
 
   const renderItem = (item: ChatRenderPlanItem, inProcess = false): ReactNode => {
-    if (item.kind === "message") return renderMessage(item);
+    if (item.kind === "message") return renderMessage(item, inProcess);
     if (item.kind === "thinking") return renderThinking(item, inProcess);
     return (
-      <div
+      <ChatNavigationRefOwner
         key={`process-group-${item.key}`}
-        ref={item.refIndex === undefined ? undefined : (element) => { messageRefs.current[item.refIndex!] = element; }}
+        registry={registry}
+        indices={getRefIndices(item)}
       >
         <ProcessDetailsGroup messageCount={item.messageCount} toolCallCount={item.toolCallCount} hasError={item.hasError} partial={item.partial} t={t}>
           {item.children.map((child) => renderItem(child, true))}
         </ProcessDetailsGroup>
-      </div>
+      </ChatNavigationRefOwner>
     );
   };
 
@@ -806,8 +825,12 @@ export function ChatWindow({ session, sessionRunning, newSessionCwd, newSessionD
   }, [messages]);
   const messageRefs = useMessageRefs(visibleMessageCount);
   const revealHistoryForMinimap = useCallback(() => {
-    setRequestedVisibleCount((current) => Math.max(current, messages.length * 2));
-  }, [messages.length]);
+    const container = scrollContainerRef.current;
+    if (container && plan.items.length > visibleCountRef.current) {
+      prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
+    }
+    setRequestedVisibleCount((current) => revealPlanItemCount(current, plan.items.length));
+  }, [plan.items.length, scrollContainerRef]);
 
   const isEmptyNew = isNew && messages.length === 0 && !streamState.isStreaming && !sessionBusy;
   const homeCwdLabel = cwdBasename(newSessionCwd ?? session?.cwd);
@@ -1440,6 +1463,7 @@ export function ChatWindow({ session, sessionRunning, newSessionCwd, newSessionD
           <Suspense fallback={null}>
             <ChatMinimap
               messages={messages}
+              entryIds={entryIds}
               streamingMessage={streamState.streamingMessage}
               scrollContainer={scrollContainerRef}
               messageRefs={messageRefs}
