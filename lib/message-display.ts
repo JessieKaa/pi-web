@@ -70,6 +70,36 @@ export function splitFinalAssistantBlocks(
   };
 }
 
+export type AssistantDisplayGroup = {
+  kind: "visible" | "tool" | "thinking";
+  blocks: AssistantContentBlock[];
+  /** Ordinals in the original content, including filtered-out thinking blocks. */
+  blockIndices: number[];
+};
+
+/** Display grouping is independent of the legacy final-answer/anchor semantics. */
+export function splitAssistantDisplayGroups(
+  message: AssistantMessage,
+  options: DisplayOptions = {},
+): AssistantDisplayGroup[] {
+  const groups: AssistantDisplayGroup[] = [];
+  for (let blockIndex = 0; blockIndex < (message.content ?? []).length; blockIndex++) {
+    const block = message.content[blockIndex]!;
+    // Check through the source expression: the legacy predicate narrows to all
+    // ThinkingContent, but non-empty thinking must remain eligible here.
+    if (isEmptyThinkingBlock(message.content[blockIndex]!, options)) continue;
+    const kind = block.type === "thinking" ? "thinking" : block.type === "toolCall" ? "tool" : "visible";
+    let group = groups.at(-1);
+    if (group?.kind !== kind) {
+      group = { kind, blocks: [], blockIndices: [] };
+      groups.push(group);
+    }
+    group.blocks.push(block);
+    group.blockIndices.push(blockIndex);
+  }
+  return groups;
+}
+
 export function countToolCallBlocks(blocks: AssistantContentBlock[]): number {
   return blocks.filter((block): block is ToolCallContent => block.type === "toolCall").length;
 }
