@@ -95,14 +95,17 @@ async function prepare(page) {
       // Deliberately do not honor abort: late responses must still be guarded.
       return response.promise;
     };
+    const never = new Promise(() => {});
     function Consumer(input) {
       const value = useSubagentTree(input);
       React.useLayoutEffect(() => {
         api = value;
         commits.push({ ...value, rootId: input.rootId });
       });
+      if (input.suspend) throw never;
       return null;
     }
+    const element = () => React.createElement(React.Suspense, { fallback: null }, React.createElement(Consumer, props));
     const check = (condition, message) => {
       if (!condition) throw new Error(message);
     };
@@ -118,7 +121,7 @@ async function prepare(page) {
     };
     const render = async (updates = {}) => {
       props = { ...props, ...updates };
-      flushSync(() => root.render(React.createElement(Consumer, props)));
+      flushSync(() => root.render(element()));
       await tick();
     };
     const start = (label, callback) => {
@@ -176,6 +179,11 @@ async function prepare(page) {
     window.h = {
       get api() { return api; }, requests, commits, timers, operations,
       check, equal, tick, render, start, headers, json, respond, poll, node, tree, boot,
+      transition: async (updates) => {
+        props = { ...props, ...updates };
+        React.startTransition(() => root.render(element()));
+        await tick();
+      },
       refresh: (label = "refresh") => start(label, () => api.refresh()),
       control: (label = "control", action = "steer", ...messages) =>
         start(label, () => api.control(action, "child", messages.length ? messages[0] : "new direction")),
@@ -650,6 +658,63 @@ const scenarios = [
       h.equal(h.commits.length, count, "obsolete failed GET has no commits");
     }, mode,
   ]),
+  ["an uncommitted suspended root render cannot invalidate the visible root request", async () => {
+    const h = window.h;
+    await h.render({ treeOpen: false });
+    h.equal(h.api.rootId, undefined, "public hook has no internal root field");
+    h.equal(h.requests.length, 1, "visible root initial GET pending");
+    h.equal(h.api.loading, true, "visible root loading");
+    const oldRoot = "root A/encoded";
+    await h.transition({ rootId: "root-B", suspend: true });
+    h.equal(h.requests.length, 1, "suspended new root starts no request");
+    await h.respond(0, h.tree("complete", { rootSessionId: oldRoot, nodes: [] }));
+    await h.render({ rootId: oldRoot, suspend: false });
+    h.equal(h.api.data?.rootSessionId, oldRoot, "current root response survives aborted transition");
+    h.equal(h.api.loading, false, "visible request completes its spinner");
+    h.equal(h.requests.length, 1, "cancelled transition creates no replacement GET");
+    h.equal(h.timers.size, 0, "non-polling root stays non-polling");
+  }],
+  ["a polling response received during a control cannot discard its later authoritative POST tree", async () => {
+    const h = window.h;
+    await h.boot(h.tree("running"));
+    h.control("interrupt-during-poll", "interrupt");
+    const { index } = await h.poll();
+    await h.respond(index, h.tree("running", { polledAt: 2 }));
+    const generation = h.api.transcriptRefreshGeneration;
+    await h.respond(1, { success: true, data: { tree: h.tree("stopped", { polledAt: 3 }) } });
+    h.equal(h.api.data.nodes[0].state, "stopped", "POST remains authoritative after an intermediate GET");
+    h.equal(h.api.transcriptRefreshGeneration, generation + 1, "authoritative stop finishes transcript refresh");
+  }],
+  ["a GET begun while POST is pending cannot overwrite the POST that completes before it", async () => {
+    const h = window.h;
+    await h.boot(h.tree("running"));
+    h.control("interrupt-before-poll", "interrupt");
+    const { index } = await h.poll();
+    h.headers(index);
+    await h.tick();
+    await h.respond(1, { success: true, data: { tree: h.tree("stopped", { polledAt: 3 }) } });
+    const reference = h.api.data;
+    const generation = h.api.transcriptRefreshGeneration;
+    h.json(index, h.tree("running", { polledAt: 2 }));
+    await h.tick();
+    h.equal(h.api.data, reference, "GET is fenced at successful control publication");
+    h.equal(h.api.transcriptRefreshGeneration, generation, "obsolete in-control GET cannot restart transcript refresh");
+  }],
+  ["a no-tree control starts a post-control GET instead of joining an older pending poll", async () => {
+    const h = window.h;
+    await h.boot(h.tree("running"));
+    const oldPoll = await h.poll();
+    h.control("fresh-fallback", "interrupt");
+    await h.respond(2, { success: true, data: { action: "interrupt", childSessionId: "child" } });
+    h.equal(h.requests.length, 4, "fallback starts a new GET after the control acknowledgement");
+    h.equal(h.api.loading, true, "fresh fallback has foreground loading");
+    await h.respond(oldPoll.index, h.tree("running", { polledAt: 2 }));
+    h.equal(h.api.loading, true, "obsolete poll cannot finish the fresh fallback spinner");
+    h.equal(h.operations.get("fresh-fallback").state, "pending", "control waits for its fresh fallback");
+    await h.respond(3, h.tree("stopped", { polledAt: 3 }));
+    h.equal(h.api.data.nodes[0].state, "stopped", "fresh fallback adopts post-control state");
+    h.equal(h.operations.get("fresh-fallback").state, "fulfilled", "fresh fallback completes control");
+  }],
   ...[false, true].map((lateJson) => [
     `GET begun before a newer POST cannot overwrite it (${lateJson ? "delayed JSON" : "delayed headers"})`,
     async (lateJson) => {

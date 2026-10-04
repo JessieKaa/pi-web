@@ -86,7 +86,7 @@ test("control sends only action, childSessionId, optional message and falls back
   const control = source.slice(source.indexOf("const control = useCallback"));
   assert.match(control, /JSON\.stringify\(\{\s*childSessionId,\s*action,\s*\.\.\.\(message !== undefined \? \{ message \} : \{\}\),\s*\}\)/);
   assert.match(control, /if \(!response\.ok \|\| body\.error\) \{\s*throw new Error/);
-  assert.match(control, /} else \{\s*await refresh\(\);/);
+  assert.match(control, /inFlightRef\.current = null;\s*await refresh\(\);/);
   assert.doesNotMatch(control, /setData\(|data\.control/);
 });
 
@@ -140,6 +140,9 @@ function harness(initial = {}) {
       }
     },
   };
+  // The deterministic scheduler commits layout ownership before passive effects.
+  // Suspended-render behavior is exercised by the real React DOM suite.
+  react.useLayoutEffect = react.useEffect;
   const exports = {};
   runInNewContext(hookCode, {
     exports, Promise, Error,
@@ -374,16 +377,21 @@ test("POST successes reuse active data, recover errors, and bump generation just
   h.unmount();
 });
 
-test("no-tree control coalesces with pending GET and promotes foreground feedback", async () => {
+test("no-tree control fences a pending GET and refreshes after acknowledgement", async () => {
   const h = harness();
-  h.respond(0, snapshot()); await h.flush();
+  h.respond(0, snapshot("running")); await h.flush();
   h.tick(); await h.flush();
-  const control = h.current.control("steer", "x");
+  const control = h.current.control("interrupt", "x");
   h.respond(2, { success: true, data: {} }); await h.flush();
-  assert.equal(h.requests.length, 3);
+  assert.equal(h.requests.length, 4);
   assert.equal(h.current.loading, true);
-  h.respond(1, snapshot("complete", 2)); await control; await h.flush();
+  h.respond(1, snapshot("running", 2)); await h.flush();
+  assert.equal(h.current.loading, true);
+  assert.equal(h.current.transcriptRefreshGeneration, 1);
+  h.respond(3, snapshot("stopped", 3)); await control; await h.flush();
   assert.equal(h.current.loading, false);
+  assert.equal(h.current.data.nodes[0].state, "stopped");
+  assert.equal(h.current.transcriptRefreshGeneration, 2);
   h.unmount();
 });
 

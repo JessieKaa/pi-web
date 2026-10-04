@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { sameSubagentTreeSnapshot } from "@/lib/subagent-snapshot";
 import type { SubagentLifecycleState, SubagentTreeNode, SubagentTreeResponse, SubagentControlResponse } from "@/lib/api-types";
 
@@ -90,7 +90,6 @@ export function useSubagentTree(input: {
   // The latest received packet is private: polledAt is not a UI publication.
   const receivedSnapshotRef = useRef<SubagentTreeResponse | null>(null);
   const rootRef = useRef(rootId);
-  rootRef.current = rootId;
   const epochRef = useRef(0);
   const mountedRef = useRef(false);
   const sequenceRef = useRef(0);
@@ -193,8 +192,11 @@ export function useSubagentTree(input: {
     hasActiveDescendant: hasActiveDescendant(visible.data?.nodes),
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Async ownership follows committed roots. A suspended/aborted render of a
+    // different root must not invalidate requests belonging to the visible one.
     epochRef.current += 1;
+    rootRef.current = rootId;
     mountedRef.current = true;
     inFlightRef.current = null;
     dataRef.current = null;
@@ -231,7 +233,6 @@ export function useSubagentTree(input: {
     if (!rootId) throw new Error("No subagent root session");
     if (!mountedRef.current || rootRef.current !== rootId) return;
     const epoch = epochRef.current;
-    const sequence = ++sequenceRef.current;
     const isRootCurrent = () => epoch === epochRef.current && rootId === rootRef.current;
     const response = await fetch(`/api/agent/${encodeURIComponent(rootId)}/subagents`, {
       method: "POST",
@@ -249,10 +250,17 @@ export function useSubagentTree(input: {
     if (!isRootCurrent()) return;
     // The server response is authoritative; never mutate lifecycle locally.
     const controlBody = body as SubagentControlResponse;
+    // Fence at acknowledgement time: GETs may have begun while the command was
+    // pending and still describe its pre-control state. A valid POST snapshot
+    // remains authoritative even when one of those GETs arrived first.
+    const sequence = ++sequenceRef.current;
     if (controlBody.data.tree) {
-      if (sequence < publishedSequenceRef.current) return;
       adoptSnapshot(controlBody.data.tree, sequence);
     } else {
+      publishedSequenceRef.current = sequence;
+      // A legacy no-tree acknowledgement needs a GET started after the control,
+      // not a coalesced older poll. Its old owner cannot clear the new spinner.
+      inFlightRef.current = null;
       await refresh();
     }
   }, [rootId, refresh, adoptSnapshot]);
