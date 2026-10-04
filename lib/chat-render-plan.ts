@@ -327,7 +327,9 @@ export function buildChatRenderPlan({
           }));
         }
       });
-      if (description.statusFallback || description.groups.length === 0) {
+      // Empty sources have no visible boundary. Their unused source ordinal
+      // stays null rather than splitting an otherwise continuous process run.
+      if (description.statusFallback) {
         flushRun();
         rendered.push(message(sourceIndex, {
           keyPrefix: "assistant-status",
@@ -359,18 +361,17 @@ export function getAssistantMessageOverride(
 ): AssistantMessage {
   if ((!blocks || blocks === message.content) && !omitUsage && !omitStatus) return message;
   let searchFrom = 0;
-  const blockKey = blocks ? (blockIndices ?? blocks.map((block) => {
+  const ordinals = blocks ? blockIndices ?? blocks.map((block) => {
     const index = message.content.indexOf(block, searchFrom);
     searchFrom = index + 1;
     return index;
-  })).join(",") : "all";
-  const key = `${Boolean(omitUsage)}:${Boolean(omitStatus)}:${blockKey}`;
-  let overrides = assistantOverrideCache.get(message);
-  if (!overrides) {
-    overrides = new Map();
-    assistantOverrideCache.set(message, overrides);
-  }
-  const cached = overrides.get(key);
+  }) : undefined;
+  // Old consumers may pass cloned blocks with no source ordinals. Such blocks
+  // all resolve to -1: caching that key would return a different clone's body.
+  const cacheable = blockIndices !== undefined || !ordinals?.includes(-1);
+  const key = `${Boolean(omitUsage)}:${Boolean(omitStatus)}:${ordinals?.join(",") ?? "all"}`;
+  let overrides = cacheable ? assistantOverrideCache.get(message) : undefined;
+  const cached = overrides?.get(key);
   if (cached) return cached;
   const override: AssistantMessage = { ...message, content: blocks ?? message.content };
   if (omitUsage) override.usage = undefined;
@@ -378,6 +379,12 @@ export function getAssistantMessageOverride(
     override.stopReason = undefined;
     override.errorMessage = undefined;
   }
-  overrides.set(key, override);
+  if (cacheable) {
+    if (!overrides) {
+      overrides = new Map();
+      assistantOverrideCache.set(message, overrides);
+    }
+    overrides.set(key, override);
+  }
   return override;
 }
