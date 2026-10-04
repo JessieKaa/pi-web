@@ -239,6 +239,29 @@ export function haveSameWrittenFiles(
   return previous.every((file, index) => file.filePath === next[index]?.filePath);
 }
 
+/** Derive seconds only for the result already looked up by its tool-call block. */
+export function getToolCallDuration(result: ToolResultMessage | undefined, assistantTimestamp?: number): number | undefined {
+  if (!assistantTimestamp || !result?.timestamp) return undefined;
+  const secs = Math.round((result.timestamp - assistantTimestamp) / 1000);
+  return secs > 0 ? secs : undefined;
+}
+
+/** Preserve state identity (and avoid allocation) when there is nothing to finalise. */
+export function finalizeStreamingDurations(
+  previous: Map<number, number>,
+  starts: ReadonlyMap<number, number>,
+  now: number,
+): Map<number, number> {
+  let next: Map<number, number> | undefined;
+  for (const [index, start] of starts) {
+    if (!previous.has(index)) {
+      next ??= new Map(previous);
+      next.set(index, Math.round((now - start) / 1000));
+    }
+  }
+  return next ?? previous;
+}
+
 export const MessageView = memo(function MessageView({ message, isStreaming, toolResults, modelNames, cwd, onOpenFile, entryId, onFork, forking, onNavigate, prevAssistantEntryId, onEditContent, showTimestamp, prevTimestamp, sessionId, defaultDetailsExpanded = false, writtenFiles, tokenSpeedEnabled = true }: Props) {
   if (message.role === "user") {
     return <UserMessageView message={message as UserMessage} cwd={cwd} onOpenFile={onOpenFile} sessionId={sessionId} entryId={entryId} onFork={onFork} forking={forking} onNavigate={onNavigate} prevAssistantEntryId={prevAssistantEntryId} onEditContent={onEditContent} />;
@@ -590,21 +613,6 @@ function AssistantMessageView({
     return secs > 0 ? secs : undefined;
   }, [message.timestamp, prevTimestamp]);
 
-  // Tool call durations derived from session file timestamps (accurate for completed messages)
-  // assistant message timestamp = when generation ended = when tools started running
-  // toolResult timestamp = when tool execution finished
-  const toolCallDurations = useMemo<Map<string, number>>(() => {
-    const map = new Map<string, number>();
-    if (!toolResults || !message.timestamp) return map;
-    for (const [callId, result] of toolResults) {
-      if (result.timestamp && message.timestamp) {
-        const secs = Math.round((result.timestamp - message.timestamp) / 1000);
-        if (secs > 0) map.set(callId, secs);
-      }
-    }
-    return map;
-  }, [toolResults, message.timestamp]);
-
   const textContent = blocks
     .filter((b): b is TextContent => b.type === "text")
     .map((b) => b.text)
@@ -625,15 +633,12 @@ function AssistantMessageView({
 
   useEffect(() => {
     if (!isStreaming) {
-      // Finalise any un-finished thinking block durations on stream end
-      const now = new Date().getTime();
-      setStreamingDurations((prev: Map<number, number>) => {
-        const next = new Map(prev);
-        for (const [idx, start] of blockStartTimesRef.current) {
-          if (!next.has(idx)) next.set(idx, Math.round((now - start) / 1000));
-        }
-        return next;
-      });
+      // Historical mounts have no starts: skip both the allocation and state update.
+      // After a live stream, finalise unfinished durations without changing settled ones.
+      if (blockStartTimesRef.current.size > 0) {
+        const now = Date.now();
+        setStreamingDurations((prev) => finalizeStreamingDurations(prev, blockStartTimesRef.current, now));
+      }
       streamStartRef.current = null;
       setTps(null);
       return;
@@ -720,7 +725,7 @@ function AssistantMessageView({
 
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {blockItems.map(({ block, originalIndex }) => (
-          <BlockView key={`${entryId ?? "stream"}-${originalIndex}`} block={block} toolResults={toolResults} isStreaming={isStreaming} streamingDuration={streamingDurations.get(originalIndex) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} toolCallDurations={toolCallDurations} cwd={cwd} onOpenFile={onOpenFile} sessionId={sessionId} entryId={entryId} blockIndex={originalIndex} defaultDetailsExpanded={defaultDetailsExpanded} />
+          <BlockView key={`${entryId ?? "stream"}-${originalIndex}`} block={block} toolResults={toolResults} isStreaming={isStreaming} streamingDuration={streamingDurations.get(originalIndex) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} assistantTimestamp={message.timestamp} cwd={cwd} onOpenFile={onOpenFile} sessionId={sessionId} entryId={entryId} blockIndex={originalIndex} defaultDetailsExpanded={defaultDetailsExpanded} />
         ))}
       </div>
 
@@ -812,9 +817,12 @@ function AssistantMessageView({
   );
 }
 
-function BlockView({ block, toolResults, isStreaming, streamingDuration, toolCallDurations, cwd, onOpenFile, sessionId, entryId, blockIndex, defaultDetailsExpanded }: { block: AssistantContentBlock; toolResults?: Map<string, ToolResultMessage>; isStreaming?: boolean; streamingDuration?: number; toolCallDurations?: Map<string, number>; cwd?: string; onOpenFile?: (filePath: string) => void; sessionId?: string; entryId?: string; blockIndex: number; defaultDetailsExpanded: boolean }) {
+function BlockView({ block, toolResults, isStreaming, streamingDuration, assistantTimestamp, cwd, onOpenFile, sessionId, entryId, blockIndex, defaultDetailsExpanded }: { block: AssistantContentBlock; toolResults?: Map<string, ToolResultMessage>; isStreaming?: boolean; streamingDuration?: number; assistantTimestamp?: number; cwd?: string; onOpenFile?: (filePath: string) => void; sessionId?: string; entryId?: string; blockIndex: number; defaultDetailsExpanded: boolean }) {
   if (block.type === "text") {
     return <TextBlock block={block as TextContent} isStreaming={isStreaming} cwd={cwd} onOpenFile={onOpenFile} sessionId={sessionId} />;
+  }
+  if (block.type === "image") {
+    return <AssistantImageBlock block={block} blockIndex={blockIndex} />;
   }
   if (block.type === "thinking") {
     return <ThinkingBlock block={block as ThinkingContent} duration={streamingDuration} sessionId={sessionId} entryId={entryId} blockIndex={blockIndex} isStreaming={isStreaming} cwd={cwd} onOpenFile={onOpenFile} defaultExpanded={defaultDetailsExpanded} />;
@@ -822,10 +830,28 @@ function BlockView({ block, toolResults, isStreaming, streamingDuration, toolCal
   if (block.type === "toolCall") {
     const tc = block as ToolCallContent;
     const result = toolResults?.get(tc.toolCallId);
-    const duration = toolCallDurations?.get(tc.toolCallId);
+    // Generation ends when tools start; this result's timestamp is when it finished.
+    // No duration map or result traversal is needed for text/image/thinking fragments.
+    const duration = getToolCallDuration(result, assistantTimestamp);
     return <ToolCallBlock block={tc} result={result} duration={duration} defaultExpanded={defaultDetailsExpanded} isStreaming={isStreaming} sessionId={sessionId} />;
   }
   return null;
+}
+
+function AssistantImageBlock({ block, blockIndex }: { block: ImageContent; blockIndex: number }) {
+  const { t } = useI18n();
+  const src = imageSource(block);
+  if (!src) return null;
+  const alt = t("chat.attachedImage", { n: blockIndex + 1 });
+  return (
+    <ImagePreview src={src} alt={alt} style={{ alignSelf: "flex-start", maxWidth: "100%" }}>
+      <img
+        src={src}
+        alt={alt}
+        style={{ maxWidth: "min(100%, 480px)", maxHeight: 320, borderRadius: 6, objectFit: "contain", display: "block", border: "1px solid var(--border)", boxSizing: "border-box" }}
+      />
+    </ImagePreview>
+  );
 }
 
 function TextBlock({ block, isStreaming, cwd, onOpenFile, sessionId }: { block: TextContent; isStreaming?: boolean; cwd?: string; onOpenFile?: (filePath: string) => void; sessionId?: string }) {

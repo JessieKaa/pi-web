@@ -8,7 +8,7 @@ const jiti = createJiti(import.meta.url, {
   jsx: { runtime: "automatic" },
   tsconfigPaths: true,
 });
-const { MessageView, ThinkingBlock, getToolCallInputText, haveSameWrittenFiles, replaceUserMessageText } = await jiti.import("./MessageView.tsx");
+const { MessageView, ThinkingBlock, getToolCallInputText, getToolCallDuration, finalizeStreamingDurations, haveSameWrittenFiles, replaceUserMessageText } = await jiti.import("./MessageView.tsx");
 const { I18nProvider } = await jiti.import("../hooks/useI18n.tsx");
 
 const source = await import("node:fs").then((fs) => fs.readFileSync(new URL("./MessageView.tsx", import.meta.url), "utf8"));
@@ -419,4 +419,228 @@ test("collapsed deferred tool result omits its body and keeps the header", () =>
   assert.match(html, /read/);
   // Collapsed by default: no loading text, no result body.
   assert.doesNotMatch(html, /Loading tool result/);
+});
+
+const urlImage = { type: "image", source: { type: "url", url: "https://example.test/answer.png" } };
+const base64Image = { type: "image", source: { type: "base64", media_type: "image/png", data: "YWJj" } };
+
+function toolCall(id) {
+  return { type: "toolCall", toolCallId: id, toolName: "read", input: { path: "/tmp/test" } };
+}
+
+function toolResult(id, timestamp) {
+  return { role: "toolResult", toolCallId: id, timestamp, content: [{ type: "text", text: "ok" }] };
+}
+
+function trackedResults(entries) {
+  const reads = [];
+  const results = new Map(entries);
+  results.get = (id) => {
+    reads.push(id);
+    return Map.prototype.get.call(results, id);
+  };
+  const forbidTraversal = () => { throw new Error("must not traverse all tool results"); };
+  results[Symbol.iterator] = forbidTraversal;
+  results.entries = forbidTraversal;
+  results.keys = forbidTraversal;
+  results.values = forbidTraversal;
+  results.forEach = forbidTraversal;
+  return { results, reads };
+}
+
+test("renders assistant URL/base64 images in their original text/image block order", () => {
+  const html = renderMessage({
+    role: "assistant",
+    content: [
+      { type: "text", text: "before-image" },
+      urlImage,
+      { type: "text", text: "between-images" },
+      base64Image,
+      { type: "text", text: "after-image" },
+    ],
+  });
+  // React may prepend URL image preload links: assert the actual body nodes' order.
+  const positions = [
+    html.indexOf("<p>before-image</p>"),
+    html.indexOf('<img src="https://example.test/answer.png"'),
+    html.indexOf("<p>between-images</p>"),
+    html.indexOf('<img src="data:image/png;base64,YWJj"'),
+    html.indexOf("<p>after-image</p>"),
+  ];
+  assert.ok(positions.every((position) => position >= 0));
+  assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
+  assert.equal((html.match(/aria-label="Preview image"/g) ?? []).length, 2);
+  assert.match(html, /alt="Attached image 2"/);
+  assert.match(html, /alt="Attached image 4"/);
+});
+
+test("image-only assistant messages stay visible with bounded, accessible preview buttons", () => {
+  for (const isStreaming of [false, true]) {
+    for (const image of [urlImage, base64Image, { type: "image", data: "YWJj", mimeType: "image/png" }]) {
+      const html = renderMessage({ role: "assistant", content: [image] }, { isStreaming });
+      assert.match(html, /data-message-role="assistant"/);
+      assert.match(html, /<button[^>]*type="button"[^>]*aria-label="Preview image"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"/);
+      assert.match(html, /<img[^>]+alt="Attached image 1"/);
+      assert.match(html, /align-self:flex-start;max-width:100%/);
+      assert.match(html, /max-width:min\(100%, 480px\);max-height:320px/);
+      assert.match(html, /object-fit:contain;display:block/);
+      assert.doesNotMatch(html, /title="Copy message"/);
+    }
+  }
+  // Give the opened preview the same accessible description as the inline image.
+  assert.match(source, /<ImagePreview src=\{src\} alt=\{alt\}/);
+});
+
+test("an assistant image with an empty URL does not create an empty-src preview", () => {
+  const html = renderMessage({ role: "assistant", content: [{ type: "image", source: { type: "url", url: "" } }] });
+  assert.doesNotMatch(html, /<img|aria-label="Preview image"/);
+});
+
+test("keeps user images before their text with the existing compact dimensions", () => {
+  const html = renderMessage({ role: "user", content: [{ type: "text", text: "user-image-text" }, urlImage] });
+  assert.ok(html.indexOf('<img src="https://example.test/answer.png"') < html.indexOf("<p>user-image-text</p>"));
+  assert.match(html, /max-width:240px;max-height:240px/);
+});
+
+test("assistant fragments without tool calls never access the tool-results map", () => {
+  const unreadableResults = new Proxy(new Map(), {
+    get() { throw new Error("non-tool fragment must not read tool results"); },
+  });
+  for (const content of [
+    [{ type: "text", text: "plain-text-fragment" }],
+    [urlImage],
+    [{ type: "text", text: "mixed-fragment" }, base64Image],
+    [{ type: "thinking", thinking: "historical reasoning" }],
+  ]) {
+    const message = { role: "assistant", timestamp: 1000, content };
+    assert.doesNotThrow(() => renderMessage(message, { toolResults: unreadableResults }));
+    assert.equal(MessageView.compare(
+      { message, toolResults: new Map() },
+      { message, toolResults: unreadableResults },
+    ), true);
+  }
+});
+
+test("tool fragments perform one lookup per current call and never traverse unrelated results", () => {
+  const entries = Array.from({ length: 2000 }, (_, index) => [`unrelated-${index}`, toolResult(`unrelated-${index}`, 99_000)]);
+  entries.push(["current-a", toolResult("current-a", 2600)], ["current-b", toolResult("current-b", 4100)]);
+  const { results, reads } = trackedResults(entries);
+  const html = renderMessage({
+    role: "assistant",
+    timestamp: 1000,
+    content: [{ type: "text", text: "tool fragment" }, toolCall("current-a"), urlImage, toolCall("current-b")],
+  }, { toolResults: results });
+  assert.deepEqual(reads, ["current-a", "current-b"]);
+  assert.match(html, />2s<\/span>/);
+  assert.match(html, />3s<\/span>/);
+  assert.doesNotMatch(html, />98s<\/span>/);
+});
+
+test("tool duration retains rounded positive seconds and missing-timestamp semantics", () => {
+  const cases = [
+    [undefined, 1000, undefined],
+    [toolResult("x", undefined), 1000, undefined],
+    [toolResult("x", 0), 1000, undefined],
+    [toolResult("x", 3000), undefined, undefined],
+    [toolResult("x", 3000), 0, undefined],
+    [toolResult("x", 500), 1000, undefined],
+    [toolResult("x", 1000), 1000, undefined],
+    [toolResult("x", 1499), 1000, undefined],
+    [toolResult("x", 1500), 1000, 1],
+    [toolResult("x", 2499), 1000, 1],
+    [toolResult("x", 2500), 1000, 2],
+  ];
+  for (const [result, timestamp, expected] of cases) {
+    assert.equal(getToolCallDuration(result, timestamp), expected);
+  }
+});
+
+test("tool headers omit missing and non-positive durations", () => {
+  const ids = ["missing", "no-timestamp", "earlier", "same", "rounds-to-zero"];
+  const { results, reads } = trackedResults([
+    ["no-timestamp", toolResult("no-timestamp", undefined)],
+    ["earlier", toolResult("earlier", 500)],
+    ["same", toolResult("same", 1000)],
+    ["rounds-to-zero", toolResult("rounds-to-zero", 1499)],
+  ]);
+  const html = renderMessage({ role: "assistant", timestamp: 1000, content: ids.map(toolCall) }, { toolResults: results });
+  assert.deepEqual(reads, ids);
+  assert.doesNotMatch(html, />-?\d+s<\/span>/);
+});
+
+test("MessageView memo compares only relevant tool results and keeps display props significant", () => {
+  const message = { role: "assistant", timestamp: 1000, content: [toolCall("current")] };
+  const result = toolResult("current", 3000);
+  const previous = trackedResults([["current", result], ["unrelated", toolResult("unrelated", 10_000)]]);
+  const next = trackedResults([["current", result], ["unrelated", toolResult("unrelated", 20_000)]]);
+  const props = { message, toolResults: previous.results };
+  assert.equal(MessageView.compare(props, { ...props, toolResults: next.results }), true);
+  assert.deepEqual(previous.reads, ["current"]);
+  assert.deepEqual(next.reads, ["current"]);
+  assert.equal(MessageView.compare(props, { ...props, toolResults: new Map([["current", { ...result }]]) }), false);
+  assert.equal(MessageView.compare(props, { ...props, toolResults: new Map() }), false);
+  for (const change of [
+    { message: { ...message } }, { isStreaming: true }, { sessionId: "session" }, { entryId: "entry" },
+    { defaultDetailsExpanded: true }, { showTimestamp: true }, { prevTimestamp: 500 },
+    { modelNames: {} }, { tokenSpeedEnabled: false }, { cwd: "/tmp" }, { onOpenFile() {} },
+    { writtenFiles: [{ filePath: "/tmp/new.ts" }] },
+  ]) {
+    assert.equal(MessageView.compare(props, { ...props, ...change }), false);
+  }
+});
+
+test("stream-end finalization preserves state identity when no timings are pending", () => {
+  const previous = new Map([[0, 2]]);
+  assert.equal(finalizeStreamingDurations(previous, new Map(), 9000), previous);
+  assert.equal(finalizeStreamingDurations(previous, new Map([[0, 1000]]), 9000), previous);
+  // The historical mount also skips scheduling the updater altogether.
+  assert.match(source, /if \(blockStartTimesRef\.current\.size > 0\) \{[\s\S]*?setStreamingDurations\(\(prev\) => finalizeStreamingDurations/);
+});
+
+test("stream-end finalization rounds unfinished timings without mutating settled state", () => {
+  const previous = new Map([[0, 2]]);
+  const starts = new Map([[0, 1000], [2, 6500], [3, 7900]]);
+  const next = finalizeStreamingDurations(previous, starts, 9000);
+  assert.notEqual(next, previous);
+  assert.deepEqual([...previous], [[0, 2]]);
+  assert.deepEqual([...next], [[0, 2], [2, 3], [3, 1]]);
+  assert.equal(finalizeStreamingDurations(next, starts, 12_000), next);
+});
+
+test("collapsed deferred thinking stays lazy and oversized assistant text keeps its guard", () => {
+  const deferred = renderMessage({ role: "assistant", content: [{ type: "thinking", thinking: "PRIVATE_DEFERRED_REASONING", deferred: true }] }, { sessionId: "session", entryId: "entry" });
+  assert.match(deferred, /aria-expanded="false"/);
+  assert.doesNotMatch(deferred, /PRIVATE_DEFERRED_REASONING|Loading thinking/);
+  assert.match(source, /if \(!expanded \|\| !block\.deferred \|\| content !== null\) return/);
+  assert.match(source, /if \(!expanded \|\| !result\?\.deferred \|\| loadedResult\) return/);
+
+  const html = renderMessage({ role: "assistant", content: [{ type: "text", text: `PRIVATE_LARGE_TEXT${"x".repeat(100_000)}` }, urlImage] });
+  assert.match(html, /Message content is very large/);
+  assert.doesNotMatch(html, /PRIVATE_LARGE_TEXT/);
+  assert.match(html, /<img src="https:\/\/example.test\/answer.png"/);
+});
+
+test("leaves paired tool-result image presentation unchanged", () => {
+  const message = { role: "assistant", timestamp: 1000, content: [toolCall("paired")] };
+  const textOnlyResult = toolResult("paired", 3000);
+  const withImageResult = { ...textOnlyResult, content: [urlImage, ...textOnlyResult.content, base64Image] };
+  for (const defaultDetailsExpanded of [false, true]) {
+    const props = { defaultDetailsExpanded };
+    const textOnlyHtml = renderMessage(message, { ...props, toolResults: new Map([["paired", textOnlyResult]]) });
+    const withImageHtml = renderMessage(message, { ...props, toolResults: new Map([["paired", withImageResult]]) });
+    assert.equal(withImageHtml, textOnlyHtml);
+  }
+  assert.equal(renderMessage(withImageResult), "");
+});
+
+test("keeps model labels and copy actions local to each text fragment", () => {
+  for (const text of ["first-fragment", "second-fragment"]) {
+    const html = renderMessage({ role: "assistant", provider: "provider", model: "model", content: [{ type: "text", text }, urlImage] }, {
+      modelNames: { "provider:model": "Friendly model" },
+    });
+    assert.match(html, /Friendly model/);
+    assert.equal((html.match(/title="Copy message"/g) ?? []).length, 1);
+    assert.match(html, new RegExp(`<p>${text}</p>`));
+    assert.doesNotMatch(html, new RegExp(text === "first-fragment" ? "second-fragment" : "first-fragment"));
+  }
 });
