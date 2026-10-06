@@ -120,13 +120,27 @@ function ensureSubscribed(parentSessionId: string, state: ParentNotificationStat
 }
 
 /** Coalesce same-tick completions into a single flush on a macrotask. */
-function scheduleFlush(parentSessionId: string, state: ParentNotificationState): void {
-  if (state.flushTimer) return;
+function scheduleFlush(parentSessionId: string, state: ParentNotificationState, delayMs = 0): void {
+  if (state.flushTimer) {
+    if (delayMs > 0) return; // a (faster) timer is already armed
+    clearTimeout(state.flushTimer); // an event arrived: deliver immediately, don't wait for the safety net
+  }
   state.flushTimer = setTimeout(() => {
     state.flushTimer = null;
     void flushParent(parentSessionId, state);
-  }, 0);
+  }, delayMs);
 }
+
+/**
+ * Safety net for the one path that produces no completion event: a prompt that
+ * dies in preflight resolves the wrapper's prompt promise with neither
+ * prompt_done nor prompt_error (rpc-manager emits those only after preflight
+ * acceptance). While a prompt is in flight — or a compaction keeps the session
+ * non-idle without any agent event — re-check on a slow self-terminating timer.
+ * Normal completions re-arm via prompt_done/agent_settled and replace this timer
+ * with an immediate flush, so the net only runs during event-silent windows.
+ */
+const FLUSH_RECHECK_MS = 250;
 
 async function flushParent(parentSessionId: string, state: ParentNotificationState): Promise<void> {
   if (state.flushing) return;
@@ -162,9 +176,32 @@ async function flushParent(parentSessionId: string, state: ParentNotificationSta
     if (state.pending.size === 0) return;
     if (state.deps.isSessionDeleting(parentSessionId)) return;
     if (!wrapper.isAlive()) return;
-    if (wrapper.getPromptInFlight() > 0) return;
-    if (state.agentBusy) return;
-    if (!wrapper.inner.isIdle) return;
+    if (wrapper.getPromptInFlight() > 0) {
+      scheduleFlush(parentSessionId, state, FLUSH_RECHECK_MS);
+      return;
+    }
+    if (state.agentBusy) {
+      // Self-heal (review P2-1): the latch only guards against runs that started
+      // before this coordinator subscribed. A prompt rejected in preflight emits
+      // neither prompt_done nor prompt_error, so events alone cannot release the
+      // latch. When no prompt is in flight and the session is idle, any such run
+      // has finished, so the latch is stale. During a wrapper prompt's settled
+      // window the in-flight count is still 1, so this cannot fire there; for an
+      // extension-initiated run's settled window the send lands in the SDK's
+      // defer branch, which delivers exactly once.
+      if (wrapper.inner.isIdle) {
+        state.agentBusy = false;
+      } else {
+        // An extension-initiated run is active; its agent_settled is guaranteed
+        // by the SDK's _runAgentPrompt finally, so no re-check timer is needed.
+        return;
+      }
+    }
+    if (!wrapper.inner.isIdle) {
+      // Compaction keeps isIdle false without any agent event; re-check slowly.
+      scheduleFlush(parentSessionId, state, FLUSH_RECHECK_MS);
+      return;
+    }
 
     // Filter at flush time: results claimed since enqueue leave no message at all.
     for (const [key, run] of state.pending) {

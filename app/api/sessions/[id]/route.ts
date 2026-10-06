@@ -18,7 +18,7 @@ import {
 import { sessionPathKey } from "@/lib/paths";
 import { attachSessionRelations, isReservedSubagentSessionName } from "@/lib/session-relations";
 import { getRpcSession, getRpcSessionInfos } from "@/lib/rpc-manager";
-import { markSessionDeleting, unmarkSessionDeleting } from "@/lib/subagent-notifications";
+import { clearSubagentNotificationsForParent, markSessionDeleting, unmarkSessionDeleting } from "@/lib/subagent-notifications";
 import { jsonResponse } from "@/lib/json-response";
 import { projectTreeForResponse } from "@/lib/project-tree";
 import { computeSessionTotalActiveMs } from "@/lib/session-timing";
@@ -406,6 +406,10 @@ export async function DELETE(
         if (isReservedSubagentSessionName(readJsonlSessionName(childPath))) {
           const childId = childHeader?.id || await resolveSessionIdByPath(childPath);
           if (childId) {
+            // Fence before shutdown, same rule as the graph descendants above
+            // (review P2-3): a completion landing mid-delete must not reopen it.
+            markSessionDeleting(childId);
+            markedDescendantIds.push(childId);
             await getRpcSession(childId)?.shutdown();
             invalidateSessionPathCache(childId);
           }
@@ -450,6 +454,12 @@ export async function DELETE(
   } catch (error) {
     return Response.json({ error: String(error) }, { status: 500 });
   } finally {
+    // Deleted sessions keep no pending notifications (review P2-4): a wrapper
+    // destroy clears them for live sessions, but a DELETE against a session
+    // without a live wrapper would otherwise leak the coordinator entry for the
+    // rest of the process. Clear before unmarking so no flush can interleave.
+    clearSubagentNotificationsForParent(id);
+    for (const descendantId of markedDescendantIds) clearSubagentNotificationsForParent(descendantId);
     unmarkSessionDeleting(id);
     for (const descendantId of markedDescendantIds) unmarkSessionDeleting(descendantId);
   }

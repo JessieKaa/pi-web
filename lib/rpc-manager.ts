@@ -1801,8 +1801,15 @@ const SUBAGENT_CONTROLLER = createSubagentController({
     wrapper.start();
     wrapper.beginExtensionBinding({ forceEmptySystemPrompt: options?.chatOnly === true });
   },
-  reopenSession: async (sessionId, sessionFile) =>
-    (await startRpcSession(sessionId, sessionFile, undefined)).session,
+  reopenSession: async (sessionId, sessionFile) => {
+    const { session } = await startRpcSession(sessionId, sessionFile, undefined);
+    // Extension binding inside startRpcSession is fire-and-forget; callers that
+    // deliver work into the reopened session (e.g. batched subagent completion
+    // notifications) must not race a half-bound runtime. The old notifyParent
+    // path awaited waitUntilReady for the same reason (review P2-2).
+    await session.waitUntilReady();
+    return session;
+  },
   resolveSessionPath,
   invalidateSessionList: invalidateSessionListCache,
   isBuiltInSubagentsEnabled,
