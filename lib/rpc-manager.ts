@@ -36,6 +36,7 @@ import {
   SUBAGENT_CONTROL_TOOL_NAMES,
 } from "./subagents";
 import { createSubagentController } from "./subagent-runtime";
+import { clearSubagentNotificationsForParent } from "./subagent-notifications";
 import { isBuiltInSubagentsEnabled } from "./subagent-settings";
 import { closeAllAgentEventStreams } from "./agent-event-stream";
 import { createReasoningRouterExtension } from "./reasoning-router";
@@ -266,6 +267,15 @@ export class AgentSessionWrapper {
 
   isRunning(): boolean {
     return this._alive && (this.pendingPromptCount > 0 || this.inner.isStreaming || this.inner.isCompacting || this.inner.isBashRunning);
+  }
+
+  /**
+   * Prompt commands between admission and agent_start. The subagent notification
+   * coordinator treats any in-flight prompt as "parent busy": sending during
+   * preflight would corrupt the run the SDK is about to start.
+   */
+  getPromptInFlight(): number {
+    return this.pendingPromptCount;
   }
 
   start(): void {
@@ -1057,6 +1067,10 @@ export class AgentSessionWrapper {
   destroy(): void {
     if (!this._alive) return;
     this._alive = false;
+    // Queued subagent completion notifications target this wrapper; the results
+    // stay readable via get_subagent_result, but nothing may flush into a
+    // session that is going away.
+    clearSubagentNotificationsForParent(this.sessionId);
     if (this.idleTimer) clearTimeout(this.idleTimer);
     if (this.inner.isBashRunning) this.inner.abortBash();
     this.unsubscribe?.();

@@ -18,6 +18,7 @@ import {
 import { sessionPathKey } from "@/lib/paths";
 import { attachSessionRelations, isReservedSubagentSessionName } from "@/lib/session-relations";
 import { getRpcSession, getRpcSessionInfos } from "@/lib/rpc-manager";
+import { markSessionDeleting, unmarkSessionDeleting } from "@/lib/subagent-notifications";
 import { jsonResponse } from "@/lib/json-response";
 import { projectTreeForResponse } from "@/lib/project-tree";
 import { computeSessionTotalActiveMs } from "@/lib/session-timing";
@@ -314,6 +315,11 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  // Deletion fence: the id only exists after awaiting params, so this is the
+  // earliest possible point. From here, no pending subagent notification may
+  // flush into — or reopen — this session while the delete is in flight.
+  markSessionDeleting(id);
+  const markedDescendantIds: string[] = [];
   try {
     const filePath = await resolveSessionPath(id);
     if (!filePath) {
@@ -364,6 +370,10 @@ export async function DELETE(
       descendants.filter((session) => session.path).map((session) => sessionPathKey(session.path)),
     );
     for (const descendant of descendants) {
+      // Fence each descendant before its shutdown so a completion landing
+      // mid-delete cannot reopen it.
+      markSessionDeleting(descendant.id);
+      markedDescendantIds.push(descendant.id);
       await getRpcSession(descendant.id)?.shutdown();
       if (descendant.path) {
         try {
@@ -439,5 +449,8 @@ export async function DELETE(
     return Response.json({ ok: true });
   } catch (error) {
     return Response.json({ error: String(error) }, { status: 500 });
+  } finally {
+    unmarkSessionDeleting(id);
+    for (const descendantId of markedDescendantIds) unmarkSessionDeleting(descendantId);
   }
 }

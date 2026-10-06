@@ -11,6 +11,7 @@ import {
   type SubagentRunInfo,
 } from "./subagents";
 import { MAX_SUBAGENT_INPUT_FILES } from "./subagent-input";
+import { enqueueSubagentCompletion, type SubagentNotificationDeps } from "./subagent-notifications";
 
 export const HOST_SUBAGENT_EXTENSION_NAME = "pi-web-subagents";
 const HOST_SUBAGENT_EXTENSION_PATH = `<inline:${HOST_SUBAGENT_EXTENSION_NAME}>`;
@@ -73,6 +74,8 @@ export interface SubagentExtensionRuntime {
   notifyParent(run: SubagentRunInfo): Promise<void>;
   /** Parent already collected this result, so the completion notification must not start another turn. */
   claimResult(run: SubagentRunInfo): boolean;
+  /** Coordinator wiring for batched, claim-filtered background-completion notifications. */
+  readonly notificationDeps: SubagentNotificationDeps;
 }
 
 export type SubagentProfileProvider = () => readonly SubagentProfile[];
@@ -194,7 +197,18 @@ export function createSubagentExtension(
 
             if (execution.run.runInBackground) {
               void execution.completion
-                .then((run) => runtime.notifyParent(run))
+                .then((run) => {
+                  try {
+                    // Queue for batched delivery once the parent is idle; a result
+                    // collected via get_subagent_result before the flush never sends.
+                    enqueueSubagentCompletion(run, runtime.notificationDeps);
+                  } catch (error) {
+                    console.error(
+                      "[pi-web] failed to deliver subagent completion:",
+                      error instanceof Error ? error.message : error,
+                    );
+                  }
+                })
                 .catch((error) => {
                   console.error(
                     "[pi-web] failed to deliver subagent completion:",

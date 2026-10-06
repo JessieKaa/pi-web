@@ -40,6 +40,12 @@ import { SubagentQueue } from "./subagent-queue";
 import { addWorktree, removeWorktree } from "./worktree";
 import { randomUUID } from "node:crypto";
 import {
+  isSessionDeleting,
+  removeClaimedSubagentResult,
+  type SubagentNotificationDeps,
+  type SubagentNotificationWrapper,
+} from "./subagent-notifications";
+import {
   createSystemPromptOverride,
   createSystemPromptOverrideExtension,
   type SystemPromptOverride,
@@ -118,13 +124,17 @@ declare global {
  * get_subagent_result or by a notification whose sendCustomMessage resolved. It is
  * never released, so a later notification cannot re-report a result the user already has.
  */
-function subagentResultKey(run: Pick<SubagentRunInfo, "sessionId" | "completedAt">): string {
+export function subagentResultKey(run: Pick<SubagentRunInfo, "sessionId" | "completedAt">): string {
   // resume keeps the session id but produces a new completion. Claims belong to
   // a completion, so a second background run can report its own result.
+  // The notification coordinator keys its pending queue by this same string.
   return `${run.sessionId}\0${run.completedAt ?? ""}`;
 }
 
-function claimSubagentResult(run: Pick<SubagentRunInfo, "sessionId" | "completedAt">): boolean {
+function claimSubagentResult(run: SubagentRunInfo): boolean {
+  // A collected result must also drop any queued coordinator notification.
+  // removeClaimedSubagentResult is a no-op for runs that were never queued.
+  removeClaimedSubagentResult(run);
   const key = subagentResultKey(run);
   if (!globalThis.__piSubagentResultClaims) globalThis.__piSubagentResultClaims = new Set();
   if (globalThis.__piSubagentResultClaims.has(key)) return false;
@@ -714,6 +724,8 @@ export function createSubagentController(
   async function notifyParent(run: SubagentRunInfo): Promise<void> {
     let parent = dependencies.getSession(run.parentSessionId);
     if (!parent?.isAlive()) {
+      // A session being deleted must never be reopened for a notification.
+      if (isSessionDeleting(run.parentSessionId)) return;
       const sessionFile = await dependencies.resolveSessionPath(run.parentSessionId);
       if (!sessionFile) throw new Error(`Parent session not found: ${run.parentSessionId}`);
       parent = await dependencies.reopenSession(run.parentSessionId, sessionFile);
@@ -750,8 +762,24 @@ export function createSubagentController(
     await wrapper.inner.abort();
   }
 
+  // Coordinator wiring for batched background-completion notifications. The real
+  // sessions are AgentSessionWrapper instances, which satisfy the coordinator's
+  // wrapper contract (onEvent, getPromptInFlight, inner.isIdle/sendCustomMessage);
+  // HostSession only declares the narrower surface start/resume need, so the
+  // widening is localized to this cast.
+  const notificationDeps: SubagentNotificationDeps = {
+    getSession: (sessionId) =>
+      dependencies.getSession(sessionId) as unknown as SubagentNotificationWrapper | undefined,
+    resolveSessionPath: (sessionId) => dependencies.resolveSessionPath(sessionId),
+    reopenSession: async (sessionId, filePath) =>
+      dependencies.reopenSession(sessionId, filePath) as unknown as SubagentNotificationWrapper,
+    isResultClaimed: (run) => globalThis.__piSubagentResultClaims?.has(subagentResultKey(run)) ?? false,
+    claimResult: (run) => { claimSubagentResult(run); },
+    isSessionDeleting,
+  };
+
   return {
-    extensionRuntime: { start, resume, get, steer, notifyParent, claimResult: claimSubagentResult },
+    extensionRuntime: { start, resume, get, steer, notifyParent, claimResult: claimSubagentResult, notificationDeps },
     get,
     steer,
     abort,
