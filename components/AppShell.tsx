@@ -41,6 +41,7 @@ const SettingsPage = lazy(() => import("./SettingsPage").then((module) => ({
 })));
 import { ProjectTrustDialog } from "./ProjectTrustDialog";
 import { BranchNavigator } from "./BranchNavigator";
+import { CopyWorkingDirectoryButton } from "./CopyWorkingDirectoryButton";
 import { useTheme } from "@/hooks/useTheme";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { useI18n } from "@/hooks/useI18n";
@@ -1321,7 +1322,7 @@ export function AppShell() {
   const renderChatToolbarActions = (mobile: boolean) => {
     if (!mobile && !showChat) return null;
     return (
-      <div style={{ display: "flex", alignItems: "stretch", height: "100%" }}>
+      <div style={{ display: "flex", alignItems: "stretch", height: "100%", flexShrink: 0 }}>
         <button
           type="button"
           onClick={() => {
@@ -1542,6 +1543,12 @@ export function AppShell() {
         >
           <FileText size={12} strokeWidth={2} style={{ color: systemPrompt ? "var(--accent)" : "var(--text-dim)", flexShrink: 0 }} aria-hidden="true" />
         </button>
+        <CopyWorkingDirectoryButton
+          key={selectedSession?.id ?? newSessionDraftKey ?? "no-session"}
+          cwd={selectedSession?.cwd ?? effectiveNewSessionCwd}
+          contextKey={selectedSession?.id ?? newSessionDraftKey ?? "no-session"}
+          mobile={mobile}
+        />
       </div>
     );
   };
@@ -1972,6 +1979,7 @@ export function AppShell() {
                     right: 0,
                     bottom: 0,
                     left: TOP_BAR_ICON_BUTTON_SIZE_MOBILE,
+                    overflowX: "auto",
                     zIndex: 20,
                     display: "flex",
                     alignItems: "stretch",
