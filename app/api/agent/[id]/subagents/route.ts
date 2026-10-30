@@ -126,8 +126,8 @@ export function createSubagentHandlers(deps: SubagentRouteDeps = defaultDeps) {
       if (!root) {
         return Response.json({ error: "Session not found" }, { status: 404 });
       }
-      if (root.sessionRole !== "primary") {
-        return Response.json({ error: "Subagent tree requires a primary root session" }, { status: 400 });
+      if (root.sessionRole === "subagent") {
+        return Response.json({ error: "Subagent tree requires a primary or fork root session" }, { status: 400 });
       }
 
       const fallback = durableTree(rootId, sessions);

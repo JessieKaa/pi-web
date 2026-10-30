@@ -103,6 +103,38 @@ test("GET a child id used as root returns 400", async () => {
   assert.equal(response.status, 400);
 });
 
+test("GET keeps primary and fork children separate and excludes both from a fresh primary", async () => {
+  const list = [
+    session("root", "Main task"),
+    session("original-child", "subagent-worker-aaaaaaaa-1", "root"),
+    session("fork", "Alternative approach", "root"),
+    session("child", "subagent-worker-317e1ca0-1", "fork"),
+    session("grand", "subagent-reviewer-76fa6d64-1", "child"),
+    session("fresh", "New conversation"),
+  ];
+  for (const live of [false, true]) {
+    const deps = makeDeps({ list, live, noFile: !live, running: ["original-child", "child", "grand"] });
+    for (const rootId of ["fresh", "root"]) {
+      const response = await get(rootId, deps);
+      assert.equal(response.status, 200);
+      const body = await json(response);
+      assert.deepEqual(body.nodes.map((node) => node.sessionId), rootId === "root" ? ["original-child"] : []);
+      if (rootId === "root") {
+        assert.equal(body.nodes[0].state, live ? "running" : "inactive");
+        assert.deepEqual(body.nodes[0].children, []);
+      }
+    }
+    const response = await get("fork", deps);
+    assert.equal(response.status, 200);
+    const body = await json(response);
+    assert.equal(body.rootSessionId, "fork");
+    assert.equal(body.nodes.length, 1);
+    assert.equal(body.nodes[0].sessionId, "child");
+    assert.equal(body.nodes[0].state, live ? "running" : "inactive");
+    assert.equal(body.nodes[0].children[0].sessionId, "grand");
+  }
+});
+
 test("GET root without a session file returns durable tree with offline reason", async () => {
   const response = await get("root", makeDeps({ live: false, noFile: true }));
   assert.equal(response.status, 200);

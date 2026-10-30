@@ -135,26 +135,10 @@ interface DurableNode {
   parentSessionId: string;
 }
 
-function primarySessionIds(related: SessionInfo[]): Set<string> {
-  return new Set(
-    related.filter((session) => session.sessionRole === "primary").map((session) => session.id),
-  );
-}
-
-// Ownership: a subagent belongs to `rootId` when its resolved root is this
-// root. Orphans (no parent) and subagents of another primary session are
-// excluded. A root that is itself a subagent or missing (parent chain
-// cycles, deleted parents) is ambiguous; attach those under this root.
-function ownedByRoot(session: SessionInfo, rootId: string, primaryIds: Set<string>): boolean {
-  if (session.sessionRole !== "subagent") return false;
-  const rootSessionId = session.rootSessionId;
-  if (rootSessionId === rootId) return true;
-  if (rootSessionId === undefined) {
-    // True orphans have no parent; broken parent chains still belong to the
-    // nearest requested root so their history stays visible.
-    return Boolean(session.parentSessionId);
-  }
-  return !primaryIds.has(rootSessionId);
+// Primary and fork conversations each own their subagents. Missing or cyclic
+// ancestry provides no evidence of ownership by an unrelated requested root.
+function ownedByRoot(session: SessionInfo, rootId: string): boolean {
+  return session.sessionRole === "subagent" && session.rootSessionId === rootId;
 }
 
 export interface LiveSubagentOptions {
@@ -180,10 +164,9 @@ export function collectLiveSubagentRuns(
 ): SubagentRunStatus | null {
   const now = options.now ?? Date.now();
   const related = attachSessionRelations(sessions);
-  const primaryIds = primarySessionIds(related);
   const entries: SubagentRunEntry[] = [];
   for (const session of related) {
-    if (!ownedByRoot(session, rootId, primaryIds)) continue;
+    if (!ownedByRoot(session, rootId)) continue;
     if (!session.subagentRunId) continue;
     const run = options.getRun?.(session.id) ?? null;
     // A queued run has no wrapper activity yet, so `isRunning` misses it — only its
@@ -213,12 +196,11 @@ export function buildSubagentTree(input: {
 }): SubagentTreeResponse {
   const { rootId, sessions, runs, rpcAvailable, unavailableReason, polledAt } = input;
   const related = attachSessionRelations(sessions);
-  const primaryIds = primarySessionIds(related);
 
   // Durable nodes owned by this root, keyed by session id.
   const durableBySessionId = new Map<string, DurableNode>();
   for (const session of related) {
-    if (!ownedByRoot(session, rootId, primaryIds)) continue;
+    if (!ownedByRoot(session, rootId)) continue;
     durableBySessionId.set(session.id, {
       session,
       parentSessionId: session.parentSessionId ?? rootId,
