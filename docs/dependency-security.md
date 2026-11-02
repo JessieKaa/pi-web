@@ -70,6 +70,17 @@ Run a fresh `npm ci` and the dependency/HTTP regression tests afterward. Confirm
 `npm ls undici --all` and actual SDK resolution agree; a deduplicated SDK copy is
 valid. Keep the metadata/version guards enabled when changing npm versions.
 
+## npm publication boundary
+
+Source-checkout pins do not propagate automatically to consumers of the staged
+npm package. Actual npm 10.9.4 direct-tarball installs can restore the SDK's old
+Undici even when the first-party tarball contains a reviewed shrinkwrap. The
+installed-package smoke test therefore verifies both application and SDK
+resolution before startup and fails the release on a mismatch. Publication
+remains blocked until that installation contract is remediated; see
+[`npm-undici-publication.md`](./npm-undici-publication.md) for the experiments and
+current boundary. No production artifact was built as part of this update.
+
 ## Verification and remaining work
 
 ```bash
@@ -87,7 +98,10 @@ Run the complete test suite with an isolated `PI_CODING_AGENT_DIR` and with the
 inherited `PI_WEB_IDLE_TIMEOUT_MS` unset. Production builds remain a separate
 release gate; follow the repository's external-output and build restrictions.
 
-The first update batch leaves minimatch-related moderate findings and
-KaTeX-related low findings for separately reviewed upgrades. Dependencies listed
+At verification, the full audit dropped from 36 to 18 affected packages: zero
+critical/high, 12 moderate, and 6 low. The production-only view contains two
+moderate entries (minimatch and its affected SDK parent). The first update batch
+leaves minimatch-related moderate findings and KaTeX-related low findings for
+separately reviewed upgrades. Dependencies listed
 as dev-only can still contribute code to browser or document-preview bundles.
 Use a fresh audit plus reachability review when prioritizing subsequent work.
