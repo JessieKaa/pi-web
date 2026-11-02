@@ -1,8 +1,8 @@
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { getAgentDir, getPackageDir } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, getPackageDir, ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import { parseMcpPaste, projectAuthError, type McpPasteConfig } from "./mcp-paste";
-import { getProjectTrustStatus, trustProject } from "./project-trust";
+import { getProjectTrustStatus } from "./project-trust";
 
 export type McpScope = "global" | "project" | "extension";
 export type McpExposure = "codemode" | "deferred" | "direct" | "hidden";
@@ -36,6 +36,9 @@ function mcpModules() {
   // development module runner does not implement import.meta.resolve.
   const local = createRequire(join(getPackageDir(), "dist", "index.js"));
   return {
+    validation: local("./core/mcp-servers.js") as {
+      validateMcpServerConfig(name: string, config: unknown): McpConfig | string;
+    },
     config: local("./extensions/mcp/config.js") as {
       loadMcpConfig(options: { agentDir: string; cwd: string; projectTrusted: boolean }): Loaded;
       addMcpServerConfig(path: string, name: string, config: McpConfig): boolean;
@@ -107,13 +110,15 @@ export async function mutateMcpServer(options: {
 }): Promise<McpListResult & { output?: string; exitCode?: number }> {
   const cwd = options.cwd;
   const agentDir = getAgentDir();
-  if (options.trust) trustProject(cwd, agentDir);
+  // Explicit approval also applies before a clean cwd gains its first gated resource.
+  // Adds validate their input first, so a rejected config cannot grant project trust.
+  if (options.trust && options.action !== "add") new ProjectTrustStore(agentDir).set(cwd, true);
   if (options.action === "trust") return listMcpServers(cwd);
 
-  const { config, cli } = mcpModules();
+  const { config, cli, validation } = mcpModules();
   const name = options.name?.trim();
   const scope = options.scope === "project" ? "project" : "global";
-  if (scope === "project" && options.action !== "check" && !getProjectTrustStatus(cwd, agentDir).trusted) {
+  if (scope === "project" && options.action !== "check" && !options.trust && !getProjectTrustStatus(cwd, agentDir).trusted) {
     throw new Error("project must be trusted");
   }
 
@@ -123,6 +128,22 @@ export async function mutateMcpServer(options: {
     if (parsed.error) throw new Error(parsed.error);
     if (scope === "project" && parsed.config && projectAuthError(parsed.config)) {
       throw new Error(projectAuthError(parsed.config));
+    }
+    if (options.trust) {
+      let candidate: McpPasteConfig & { args?: string[] };
+      if (parsed.config) candidate = parsed.config;
+      else if (parsed.command!.startsWith("http://") || parsed.command!.startsWith("https://")) candidate = { url: parsed.command };
+      else {
+        const [command, ...args] = parsed.command!.split(/\s+/);
+        candidate = { command, args };
+      }
+      const validated = validation.validateMcpServerConfig(name, {
+        ...candidate,
+        ...(options.exposure ? { exposure: options.exposure } : {}),
+      });
+      if (typeof validated === "string") throw new Error(validated);
+      // Persist before either SDK writer makes the new project resource visible.
+      new ProjectTrustStore(agentDir).set(cwd, true);
     }
     if (parsed.config) {
       config.addMcpServerConfig(configPath(cwd, scope), name, {
