@@ -16,6 +16,7 @@ import { Route as ApiDefaultCwdRouteImport } from './routes/api/default-cwd'
 import { Route as ApiFileIndexRouteImport } from './routes/api/file-index'
 import { Route as ApiHomeRouteImport } from './routes/api/home'
 import { Route as ApiImageResizeRouteImport } from './routes/api/image-resize'
+import { Route as ApiMcpRouteImport } from './routes/api/mcp'
 import { Route as ApiModelsRouteImport } from './routes/api/models'
 import { Route as ApiModelsConfigRouteImport } from './routes/api/models-config'
 import { Route as ApiPluginsRouteImport } from './routes/api/plugins'
@@ -38,6 +39,7 @@ import { Route as ApiCwdValidateRouteImport } from './routes/api/cwd/validate'
 import { Route as ApiFilesSplatRouteImport } from './routes/api/files/$'
 import { Route as ApiGitDiffRouteImport } from './routes/api/git/diff'
 import { Route as ApiGitStatusRouteImport } from './routes/api/git/status'
+import { Route as ApiLocalSplatRouteImport } from './routes/api/local/$'
 import { Route as ApiModelsConfigCatalogRouteImport } from './routes/api/models-config/catalog'
 import { Route as ApiModelsConfigDiscoverRouteImport } from './routes/api/models-config/discover'
 import { Route as ApiModelsConfigTestRouteImport } from './routes/api/models-config/test'
@@ -95,6 +97,11 @@ const ApiHomeRoute = ApiHomeRouteImport.update({
 const ApiImageResizeRoute = ApiImageResizeRouteImport.update({
   id: '/api/image-resize',
   path: '/api/image-resize',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMcpRoute = ApiMcpRouteImport.update({
+  id: '/api/mcp',
+  path: '/api/mcp',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiModelsRoute = ApiModelsRouteImport.update({
@@ -206,6 +213,11 @@ const ApiGitDiffRoute = ApiGitDiffRouteImport.update({
 const ApiGitStatusRoute = ApiGitStatusRouteImport.update({
   id: '/api/git/status',
   path: '/api/git/status',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiLocalSplatRoute = ApiLocalSplatRouteImport.update({
+  id: '/api/local/$',
+  path: '/api/local/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiModelsConfigCatalogRoute = ApiModelsConfigCatalogRouteImport.update({
@@ -335,6 +347,7 @@ export interface FileRoutesByFullPath {
   '/api/file-index': typeof ApiFileIndexRoute
   '/api/home': typeof ApiHomeRoute
   '/api/image-resize': typeof ApiImageResizeRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/api/models': typeof ApiModelsRouteWithChildren
   '/api/models-config': typeof ApiModelsConfigRouteWithChildren
   '/api/plugins': typeof ApiPluginsRoute
@@ -357,6 +370,7 @@ export interface FileRoutesByFullPath {
   '/api/files/$': typeof ApiFilesSplatRoute
   '/api/git/diff': typeof ApiGitDiffRoute
   '/api/git/status': typeof ApiGitStatusRoute
+  '/api/local/$': typeof ApiLocalSplatRoute
   '/api/models-config/catalog': typeof ApiModelsConfigCatalogRoute
   '/api/models-config/discover': typeof ApiModelsConfigDiscoverRoute
   '/api/models-config/test': typeof ApiModelsConfigTestRoute
@@ -389,6 +403,7 @@ export interface FileRoutesByTo {
   '/api/file-index': typeof ApiFileIndexRoute
   '/api/home': typeof ApiHomeRoute
   '/api/image-resize': typeof ApiImageResizeRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/api/models': typeof ApiModelsRouteWithChildren
   '/api/models-config': typeof ApiModelsConfigRouteWithChildren
   '/api/plugins': typeof ApiPluginsRoute
@@ -411,6 +426,7 @@ export interface FileRoutesByTo {
   '/api/files/$': typeof ApiFilesSplatRoute
   '/api/git/diff': typeof ApiGitDiffRoute
   '/api/git/status': typeof ApiGitStatusRoute
+  '/api/local/$': typeof ApiLocalSplatRoute
   '/api/models-config/catalog': typeof ApiModelsConfigCatalogRoute
   '/api/models-config/discover': typeof ApiModelsConfigDiscoverRoute
   '/api/models-config/test': typeof ApiModelsConfigTestRoute
@@ -444,6 +460,7 @@ export interface FileRoutesById {
   '/api/file-index': typeof ApiFileIndexRoute
   '/api/home': typeof ApiHomeRoute
   '/api/image-resize': typeof ApiImageResizeRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/api/models': typeof ApiModelsRouteWithChildren
   '/api/models-config': typeof ApiModelsConfigRouteWithChildren
   '/api/plugins': typeof ApiPluginsRoute
@@ -466,6 +483,7 @@ export interface FileRoutesById {
   '/api/files/$': typeof ApiFilesSplatRoute
   '/api/git/diff': typeof ApiGitDiffRoute
   '/api/git/status': typeof ApiGitStatusRoute
+  '/api/local/$': typeof ApiLocalSplatRoute
   '/api/models-config/catalog': typeof ApiModelsConfigCatalogRoute
   '/api/models-config/discover': typeof ApiModelsConfigDiscoverRoute
   '/api/models-config/test': typeof ApiModelsConfigTestRoute
@@ -500,6 +518,7 @@ export interface FileRouteTypes {
     | '/api/file-index'
     | '/api/home'
     | '/api/image-resize'
+    | '/api/mcp'
     | '/api/models'
     | '/api/models-config'
     | '/api/plugins'
@@ -522,6 +541,7 @@ export interface FileRouteTypes {
     | '/api/files/$'
     | '/api/git/diff'
     | '/api/git/status'
+    | '/api/local/$'
     | '/api/models-config/catalog'
     | '/api/models-config/discover'
     | '/api/models-config/test'
@@ -554,6 +574,7 @@ export interface FileRouteTypes {
     | '/api/file-index'
     | '/api/home'
     | '/api/image-resize'
+    | '/api/mcp'
     | '/api/models'
     | '/api/models-config'
     | '/api/plugins'
@@ -576,6 +597,7 @@ export interface FileRouteTypes {
     | '/api/files/$'
     | '/api/git/diff'
     | '/api/git/status'
+    | '/api/local/$'
     | '/api/models-config/catalog'
     | '/api/models-config/discover'
     | '/api/models-config/test'
@@ -608,6 +630,7 @@ export interface FileRouteTypes {
     | '/api/file-index'
     | '/api/home'
     | '/api/image-resize'
+    | '/api/mcp'
     | '/api/models'
     | '/api/models-config'
     | '/api/plugins'
@@ -630,6 +653,7 @@ export interface FileRouteTypes {
     | '/api/files/$'
     | '/api/git/diff'
     | '/api/git/status'
+    | '/api/local/$'
     | '/api/models-config/catalog'
     | '/api/models-config/discover'
     | '/api/models-config/test'
@@ -663,6 +687,7 @@ export interface RootRouteChildren {
   ApiFileIndexRoute: typeof ApiFileIndexRoute
   ApiHomeRoute: typeof ApiHomeRoute
   ApiImageResizeRoute: typeof ApiImageResizeRoute
+  ApiMcpRoute: typeof ApiMcpRoute
   ApiModelsRoute: typeof ApiModelsRouteWithChildren
   ApiModelsConfigRoute: typeof ApiModelsConfigRouteWithChildren
   ApiPluginsRoute: typeof ApiPluginsRoute
@@ -685,6 +710,7 @@ export interface RootRouteChildren {
   ApiFilesSplatRoute: typeof ApiFilesSplatRoute
   ApiGitDiffRoute: typeof ApiGitDiffRoute
   ApiGitStatusRoute: typeof ApiGitStatusRoute
+  ApiLocalSplatRoute: typeof ApiLocalSplatRoute
   ApiAuthApiKeyProviderRoute: typeof ApiAuthApiKeyProviderRoute
   ApiAuthLoginProviderRoute: typeof ApiAuthLoginProviderRoute
   ApiAuthLogoutProviderRoute: typeof ApiAuthLogoutProviderRoute
@@ -740,6 +766,13 @@ declare module '@tanstack/react-router' {
       path: '/api/image-resize'
       fullPath: '/api/image-resize'
       preLoaderRoute: typeof ApiImageResizeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mcp': {
+      id: '/api/mcp'
+      path: '/api/mcp'
+      fullPath: '/api/mcp'
+      preLoaderRoute: typeof ApiMcpRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/models': {
@@ -894,6 +927,13 @@ declare module '@tanstack/react-router' {
       path: '/api/git/status'
       fullPath: '/api/git/status'
       preLoaderRoute: typeof ApiGitStatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/local/$': {
+      id: '/api/local/$'
+      path: '/api/local/$'
+      fullPath: '/api/local/$'
+      preLoaderRoute: typeof ApiLocalSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/models-config/catalog': {
@@ -1178,6 +1218,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiFileIndexRoute: ApiFileIndexRoute,
   ApiHomeRoute: ApiHomeRoute,
   ApiImageResizeRoute: ApiImageResizeRoute,
+  ApiMcpRoute: ApiMcpRoute,
   ApiModelsRoute: ApiModelsRouteWithChildren,
   ApiModelsConfigRoute: ApiModelsConfigRouteWithChildren,
   ApiPluginsRoute: ApiPluginsRoute,
@@ -1200,6 +1241,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiFilesSplatRoute: ApiFilesSplatRoute,
   ApiGitDiffRoute: ApiGitDiffRoute,
   ApiGitStatusRoute: ApiGitStatusRoute,
+  ApiLocalSplatRoute: ApiLocalSplatRoute,
   ApiAuthApiKeyProviderRoute: ApiAuthApiKeyProviderRoute,
   ApiAuthLoginProviderRoute: ApiAuthLoginProviderRoute,
   ApiAuthLogoutProviderRoute: ApiAuthLogoutProviderRoute,

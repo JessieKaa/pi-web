@@ -179,6 +179,7 @@ export async function smokeAllRoutes({ origin, authHeaders = {} }) {
     await probe("GET", `/api/git/status?cwd=${encodeURIComponent(gitDir)}`, [200]);
     await probe("GET", `/api/git/diff?cwd=${encodeURIComponent(gitDir)}`, [200, 400]);
     await probe("GET", "/api/home", [200]);
+    await probe("GET", "/api/local/9", [502]);
     await probe("GET", "/api/models", [200, 403]);
     await probe("GET", "/api/models/scope", [200, 403]);
     await probe("PUT", `/api/models/scope?cwd=${encodeURIComponent(fixtureDir)}`, [400], {
@@ -199,6 +200,11 @@ export async function smokeAllRoutes({ origin, authHeaders = {} }) {
       body: "{}",
     });
     await probe("POST", "/api/models-config/test", [400], {
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    await probe("GET", `/api/mcp?cwd=${encodeURIComponent(fixtureDir)}`, [200, 400]);
+    await probe("POST", "/api/mcp", [400], {
       headers: { "content-type": "application/json" },
       body: "{}",
     });

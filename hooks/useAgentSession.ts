@@ -41,6 +41,11 @@ import {
 import { createTextDeltaBatcher } from "@/lib/text-delta-batcher";
 import { getSessionLeaseHeartbeatMs } from "@/lib/session-liveness";
 
+function hasPersistableAssistantContent(message: AgentMessage | null | undefined): boolean {
+  if (!message || message.role !== "assistant") return false;
+  return message.content.some((block) => block.type !== "thinking" || block.thinking.trim() !== "");
+}
+
 export interface SessionData {
   sessionId: string;
   filePath: string;
@@ -393,10 +398,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     messagesRef.current = resolved;
     setMessages(resolved);
   }, []);
-  const commitLiveAssistant = useCallback(() => {
+  const commitLiveAssistant = useCallback((persistThinkingOnly = false) => {
     textDeltaBatcherRef.current?.flush();
     const live = streamStateRef.current.streamingMessage;
-    if (!live?.content.length) return;
+    if (!live?.content.length || (!persistThinkingOnly && !hasPersistableAssistantContent(live))) return;
     const normalized = normalizeToolCalls(live);
     replaceMessages((prev) => {
       const last = prev[prev.length - 1];
@@ -602,8 +607,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } satisfies SessionStatsInfo;
   }, [messages, sessionStatsOverride, contextUsage, data?.filePath, data?.totalActiveMs, session?.id, session?.name]);
 
-  const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false) => {
+  const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false, followCurrentLeaf = false, replaceHistory = false) => {
     const gen = ++loadSessionGenRef.current;
+    const runId = promptRunIdRef.current;
     const selectionGen = thinkingSelectionGenRef.current;
     const userChangeGen = thinkingUserChangeGenRef.current;
     // A newer transcript load supersedes any in-flight leaf-only response.
@@ -615,13 +621,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         deferThinking: "1",
         deferMedia: "1",
         deferToolResults: "1",
+        // Transcript limits count raw entries; retain the local anchored
+        // 80-entry initial page.
         history: "transcript",
         limit: String(SESSION_MESSAGE_WINDOW),
       });
-      if (activeLeafIdRef.current) params.set("leafId", activeLeafIdRef.current);
+      if (activeLeafIdRef.current && !followCurrentLeaf) params.set("leafId", activeLeafIdRef.current);
       const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}?${params}`);
       if (res.status === 404) {
-        if (showLoading && gen === loadSessionGenRef.current) {
+        if (showLoading && gen === loadSessionGenRef.current && runId === promptRunIdRef.current && selectionGen === thinkingSelectionGenRef.current && sessionIdRef.current === sid) {
           setData(null);
           setActiveLeafId(null);
           replaceMessages([]);
@@ -633,21 +641,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = await res.json() as SessionData;
-      if (gen !== loadSessionGenRef.current || selectionGen !== thinkingSelectionGenRef.current || sessionIdRef.current !== sid) return null;
+      if (gen !== loadSessionGenRef.current || runId !== promptRunIdRef.current || selectionGen !== thinkingSelectionGenRef.current || sessionIdRef.current !== sid) return null;
       textDeltaBatcher.flush();
       commitLiveAssistant();
       const incomingIds = d.context.entryIds ?? [];
-      const merged = mergeWindowedHistory(
-        messagesRef.current,
-        entryIdsRef.current,
-        d.context.messages,
-        incomingIds,
-      );
+      const merged = replaceHistory
+        ? { items: d.context.messages, entryIds: incomingIds }
+        : mergeWindowedHistory(
+          messagesRef.current,
+          entryIdsRef.current,
+          d.context.messages,
+          incomingIds,
+        );
       // A refresh can retain older pages already loaded in the browser. Keep
       // the anchor metadata for the actual merged head, not the latest API page.
       setData((current) => ({
         ...d,
-        headAnchored: merged.entryIds[0] === incomingIds[0]
+        headAnchored: replaceHistory || merged.entryIds[0] === incomingIds[0]
           ? d.headAnchored
           : current?.headAnchored,
       }));
@@ -677,7 +687,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const stateRes = await fetch(`/api/sessions/${encodeURIComponent(sid)}/state`);
         if (!stateRes.ok) throw new Error(`HTTP ${stateRes.status}`);
         const agentState = await stateRes.json() as { running: boolean; state?: AgentStateResponse };
-        if (gen !== loadSessionGenRef.current || selectionGen !== thinkingSelectionGenRef.current || sessionIdRef.current !== sid) return null;
+        if (gen !== loadSessionGenRef.current || runId !== promptRunIdRef.current || selectionGen !== thinkingSelectionGenRef.current || sessionIdRef.current !== sid) return null;
 
         const liveState = agentState.state;
         if (liveState) {
@@ -699,10 +709,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return null;
       }
     } catch (e) {
-      setError(String(e));
+      if (gen === loadSessionGenRef.current && runId === promptRunIdRef.current && selectionGen === thinkingSelectionGenRef.current && sessionIdRef.current === sid) {
+        setError(String(e));
+      }
       return null;
     } finally {
-      if (showLoading && !messagesLoaded) setLoading(false);
+      if (showLoading && !messagesLoaded && gen === loadSessionGenRef.current && selectionGen === thinkingSelectionGenRef.current && sessionIdRef.current === sid) setLoading(false);
     }
   // textDeltaBatcher is a stable ref-owned instance; it must be a dependency
   // so the flush inside loadSession always sees the current instance.
@@ -1194,7 +1206,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (promptRunIdRef.current !== runId || sid !== sessionIdRef.current) return;
     try {
       if (sid) {
-        await loadSession(sid);
+        await loadSession(sid, false, false, true);
         refreshContextUsage(sid);
       }
     } finally {
@@ -1213,6 +1225,35 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (sid) scheduleEventStreamClose(sid);
     }
   }, [loadSession, notifyPromptStage, onAgentEnd, refreshContextUsage, scheduleEventStreamClose, settleUiStage]);
+
+  const settleAfterPersistedReload = useCallback(async (sid: string | null, runId: number, notify = false) => {
+    if (promptRunIdRef.current !== runId || sid !== sessionIdRef.current) return;
+    const lifecycleGeneration = agentLifecycleGenerationRef.current;
+    const selectionGen = thinkingSelectionGenRef.current;
+    try {
+      if (sid) {
+        await loadSession(sid, false, false, true);
+      }
+    } finally {
+      // An extension may begin another agent stage while the disk request is
+      // in flight, even within the same prompt run. Leave that stage active.
+      if (
+        promptRunIdRef.current !== runId
+        || sid !== sessionIdRef.current
+        || selectionGen !== thinkingSelectionGenRef.current
+        || lifecycleGeneration !== agentLifecycleGenerationRef.current
+        || sdkAgentActiveRef.current
+        || rpcPromptPendingRef.current
+      ) return;
+      const wasRunning = settleUiStage();
+      setIsCompacting(false);
+      if (sid) {
+        refreshContextUsage(sid);
+        scheduleEventStreamClose(sid);
+      }
+      if (notify && wasRunning) onAgentEnd?.();
+    }
+  }, [loadSession, onAgentEnd, refreshContextUsage, scheduleEventStreamClose, settleUiStage]);
 
   const waitForPromptSettlement = useCallback(async (sid: string, runId?: number) => {
     await delay(PROMPT_SETTLE_INITIAL_DELAY_MS);
@@ -1254,7 +1295,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const data = await res.json() as { state?: AgentStateResponse };
         if (data.state?.isBashRunning) continue;
 
-        await loadSession(sid);
+        await loadSession(sid, false, false, true);
         if (bashRecoveryIdRef.current !== recoveryId || sessionIdRef.current !== sid) return;
         bashRunningRef.current = false;
         setBashRunning(false);
@@ -1320,7 +1361,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const sid = sessionIdRef.current;
       if (!sid) return;
       if (agentRunningRef.current) void reconcileAgentState(sid);
-      else void loadSession(sid);
+      else void loadSession(sid, false, false, true);
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") sync();
@@ -1418,19 +1459,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         break;
       }
       case "agent_settled": {
+        if (!acceptsPromptGeneration(event)) break;
         const agentWasActive = sdkAgentActiveRef.current;
         sdkAgentActiveRef.current = false;
-        if (!agentWasActive || rpcPromptPendingRef.current || !acceptsPromptGeneration(event)) break;
+        if (!agentWasActive || rpcPromptPendingRef.current) break;
 
         const sid = sessionIdRef.current;
-        const wasRunning = settleUiStage();
-        setIsCompacting(false);
-        if (sid) {
-          void loadSession(sid);
-          refreshContextUsage(sid);
-          scheduleEventStreamClose(sid);
-        }
-        if (wasRunning) onAgentEnd?.();
+        void settleAfterPersistedReload(sid, promptRunIdRef.current, true);
         break;
       }
       case "prompt_done":
@@ -1444,16 +1479,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (!promptWasPending && !firstNotification) break;
 
           const sid = sessionIdRef.current;
-          if (sid) {
-            void loadSession(sid);
-            refreshContextUsage(sid);
-          }
           // An extension-injected agent may already have started before the
           // command's prompt_done. Keep that active stage visible and let its
           // agent_settled event perform the next completion transition.
           if (!sdkAgentActiveRef.current) {
-            settleUiStage();
-            if (sid) scheduleEventStreamClose(sid);
+            void settleAfterPersistedReload(sid, runId);
           }
         }
         break;
@@ -1637,7 +1667,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         handleExtensionUiRequest(event as ExtensionUiRequest);
         break;
     }
-  }, [addNotice, cancelEventStreamGrace, clearConversationPlanWidget, commitLiveAssistant, handleExtensionUiRequest, loadSession, notifyPromptStage, onAgentEnd, refreshContextUsage, replaceMessages, scheduleEventStreamClose, scrollToBottom, settleUiStage]);
+  }, [addNotice, cancelEventStreamGrace, clearConversationPlanWidget, commitLiveAssistant, handleExtensionUiRequest, loadSession, notifyPromptStage, refreshContextUsage, replaceMessages, scrollToBottom, settleAfterPersistedReload]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[]) => {
@@ -2630,11 +2660,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     sessionIdRef.current = sid;
     activeLeafIdRef.current = null;
     setActiveLeafId(null);
-    replaceMessages([]);
+    // Keep the previous session visible behind the loading veil. Clearing it
+    // turns a short fetch into a full-screen blank state on slow links.
     setEntryIds([]);
     setHistoryHasMore(false);
 
-    void loadSession(sid, true, !opts.readOnlyHistory).then((agentState) => {
+    void loadSession(sid, true, !opts.readOnlyHistory, true, true).then((agentState) => {
       if (sessionIdRef.current !== sid) return;
       if (agentState?.running) {
         loadTools(sid);

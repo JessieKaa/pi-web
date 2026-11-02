@@ -45,10 +45,24 @@ test("keeps the session event stream open through the idle grace window", () => 
   assert.doesNotMatch(finishSource, /closeEvents\(\)/);
   assert.doesNotMatch(agentEndSource, /closeEvents\(\)/);
   assert.match(agentStartSource, /cancelEventStreamGrace\(\)/);
-  assert.match(agentSettledSource, /scheduleEventStreamClose\(sid\)/);
-  assert.match(agentSettledSource, /onAgentEnd\?\.\(\)/);
+  assert.match(source, /const settleAfterPersistedReload = useCallback\(async/);
+  const persistedReloadSource = source.slice(
+    source.indexOf("const settleAfterPersistedReload = useCallback"),
+    source.indexOf("const waitForPromptSettlement"),
+  );
+  assert.ok(
+    persistedReloadSource.indexOf("await loadSession(sid,") < persistedReloadSource.indexOf("settleUiStage()"),
+    "completed runs must reload persisted messages before clearing the live stream",
+  );
+  assert.match(persistedReloadSource, /scheduleEventStreamClose\(sid\)/);
+  assert.match(persistedReloadSource, /notify && wasRunning/);
+  assert.match(agentSettledSource, /settleAfterPersistedReload\(sid/);
+  assert.match(promptDoneSource, /settleAfterPersistedReload\(sid, runId/);
+  assert.doesNotMatch(promptDoneSource, /void loadSession\(sid\)/);
+
+  assert.match(agentSettledSource, /acceptsPromptGeneration\(event\)/);
   assert.match(promptDoneSource, /notifyPromptStage\(runId\)/);
-  assert.match(promptDoneSource, /scheduleEventStreamClose\(sid\)/);
+  assert.doesNotMatch(promptDoneSource, /scheduleEventStreamClose\(sid\)/);
   assert.match(sendSource, /const definitivelyRejected = !promptRequestStarted/);
   assert.match(sendSource, /if \(!definitivelyRejected && sentSessionId\) \{[\s\S]*?waitForPromptSettlement/);
   assert.match(sendSource, /restoreSubmission\(message, images, composerDraftKey\);[\s\S]*?if \(sentSessionId\) \{[\s\S]*?reconcileAgentState\(sentSessionId\);[\s\S]*?return;[\s\S]*?\}[\s\S]*?closeEvents\(\)/);
@@ -125,7 +139,7 @@ test("reloads the session when the tab becomes visible after a turn", () => {
   );
   assert.match(recoverySource, /visibilitychange/);
   assert.match(recoverySource, /pageshow/);
-  assert.match(recoverySource, /else void loadSession\(sid\)/);
+  assert.match(recoverySource, /else void loadSession\(sid, false, false, true\)/);
   assert.match(recoverySource, /agentRunning\s*\?\s*setInterval\(sync, AGENT_STATE_RECONCILE_MS\)/);
 });
 
@@ -251,8 +265,7 @@ test("context usage refreshes from assistant completions and live agent state", 
   );
 
   assert.match(loadSource, /includeState = false/);
-  assert.match(loadSource, /GET \/api\/agent\/\[id\]/);
-  assert.match(loadSource, /fetch\(`\/api\/agent\/\$\{encodeURIComponent\(sid\)\}`\)/);
+  assert.match(loadSource, /fetch\(`\/api\/sessions\/\$\{encodeURIComponent\(sid\)\}\/state`\)/);
   assert.match(messageEndSource, /contextUsageFromAssistant\(usage, prev\?\.contextWindow \?\? 0, completed\.stopReason\)/);
   const messageUpdateSource = source.slice(
     source.indexOf('case "message_update"'),
@@ -266,7 +279,7 @@ test("context usage refreshes from assistant completions and live agent state", 
     "agent_end must apply context usage before the run-generation gate",
   );
   assert.match(historyRefreshSource, /loadSession\(session\.id, false, false\)/);
-  assert.match(source, /loadSession\(sid, true, !opts\.readOnlyHistory\)/);
+  assert.match(source, /loadSession\(sid, true, !opts\.readOnlyHistory, true, true\)/);
   assert.match(source, /loadedSessionIdRef/);
   assert.match(source, /\[session\?\.id\]/);
   assert.match(source, /from "@\/lib\/conversation-context"/);
@@ -379,6 +392,14 @@ test("switching sessions reloads without remounting ChatWindow", () => {
     appShellSource.indexOf("  // ---- Subagent tree"),
   );
   assert.doesNotMatch(selectSource, /setSessionKey/);
+  assert.match(source, /const loadSession = useCallback\(async \(sid: string, showLoading = false, includeState = false, followCurrentLeaf = false, replaceHistory = false\)/);
+  assert.match(source, /const merged = replaceHistory\s+\? \{ items: d\.context\.messages, entryIds: incomingIds \}/);
+  assert.match(source, /loadSession\(sid, true, !opts\.readOnlyHistory, true, true\)/);
+  const selection = source.slice(
+    source.indexOf("    sessionIdRef.current = sid;\n    activeLeafIdRef.current = null;"),
+    source.indexOf("  // Read-only history mode:"),
+  );
+  assert.doesNotMatch(selection, /replaceMessages\(\[\]\)/);
   assert.match(source, /if \(loadedSessionIdRef\.current === sid\) return/);
 });
 
@@ -562,6 +583,8 @@ test("commits the live assistant before a post-turn reload can drop it", () => {
     source.indexOf("  const notifyPromptStage = useCallback"),
   );
   assert.match(source, /const commitLiveAssistant = useCallback/);
+  assert.match(source, /function hasPersistableAssistantContent\(message: AgentMessage \| null \| undefined\)/);
+  assert.match(source, /!persistThinkingOnly && !hasPersistableAssistantContent\(live\)/);
   assert.match(source, /streamStateRef\.current\.streamingMessage/);
   assert.ok(
     agentEndSource.indexOf("commitLiveAssistant()") < agentEndSource.indexOf('dispatch({ type: "end" })'),
@@ -578,6 +601,130 @@ test("commits the live assistant before a post-turn reload can drop it", () => {
   assert.doesNotMatch(agentEndSource, /loadSession\(/);
   assert.match(loadSource, /loadSessionGenRef/);
   assert.match(loadSource, /gen !== loadSessionGenRef\.current/);
+});
+
+function callbackBody(name) {
+  const start = source.indexOf(`  const ${name} = useCallback(`);
+  assert.notEqual(start, -1);
+  const bodyStart = source.indexOf("=> {", start) + 4;
+  const bodyEnd = source.indexOf("\n  }, [", bodyStart);
+  assert.notEqual(bodyEnd, -1);
+  return source.slice(bodyStart, bodyEnd);
+}
+
+function persistedSettlementHarness() {
+  const calls = [];
+  let resolveReload;
+  const bindings = {
+    promptRunIdRef: { current: 7 },
+    sessionIdRef: { current: "session-a" },
+    thinkingSelectionGenRef: { current: 2 },
+    agentLifecycleGenerationRef: { current: 3 },
+    sdkAgentActiveRef: { current: false },
+    rpcPromptPendingRef: { current: false },
+    loadSession: (...args) => {
+      calls.push(["load", ...args]);
+      return new Promise((resolve) => { resolveReload = resolve; });
+    },
+    settleUiStage: () => { calls.push(["settle"]); return true; },
+    setIsCompacting: (value) => calls.push(["compacting", value]),
+    refreshContextUsage: (sid) => calls.push(["context", sid]),
+    scheduleEventStreamClose: (sid) => calls.push(["grace", sid]),
+    onAgentEnd: () => calls.push(["notify"]),
+  };
+  const settle = new Function(
+    ...Object.keys(bindings),
+    `return async (sid, runId, notify = false) => {${callbackBody("settleAfterPersistedReload")}};`,
+  )(...Object.values(bindings));
+  return { bindings, calls, settle, finishReload: () => resolveReload() };
+}
+
+test("persisted settlement waits for the current leaf before clearing and notifying", async () => {
+  const h = persistedSettlementHarness();
+  const pending = h.settle("session-a", 7, true);
+  assert.deepEqual(h.calls, [["load", "session-a", false, false, true]]);
+  h.finishReload();
+  await pending;
+  assert.deepEqual(h.calls.slice(1), [
+    ["settle"], ["compacting", false], ["context", "session-a"],
+    ["grace", "session-a"], ["notify"],
+  ]);
+});
+
+test("stale persisted settlements perform no history request", async () => {
+  for (const [sid, runId] of [["session-b", 7], ["session-a", 6]]) {
+    const h = persistedSettlementHarness();
+    await h.settle(sid, runId, true);
+    assert.deepEqual(h.calls, []);
+  }
+});
+
+test("slow persisted settlements leave newer runs, selections, and extension stages active", async () => {
+  for (const [ref, next] of [
+    ["promptRunIdRef", 8],
+    ["sessionIdRef", "session-b"],
+    ["thinkingSelectionGenRef", 4],
+    ["agentLifecycleGenerationRef", 4],
+    ["sdkAgentActiveRef", true],
+    ["rpcPromptPendingRef", true],
+  ]) {
+    const h = persistedSettlementHarness();
+    const pending = h.settle("session-a", 7, true);
+    h.bindings[ref].current = next;
+    h.finishReload();
+    await pending;
+    assert.deepEqual(h.calls, [["load", "session-a", false, false, true]], ref);
+  }
+});
+
+test("persisted reloads fence history, state, and loading errors to the selected run", () => {
+  const load = source.slice(source.indexOf("  const loadSession = useCallback"), source.indexOf("  const refreshContextUsage"));
+  assert.equal((load.match(/runId !== promptRunIdRef\.current/g) ?? []).length, 2);
+  assert.match(load, /catch \(e\) \{\s*if \(gen === loadSessionGenRef\.current && runId === promptRunIdRef\.current && selectionGen === thinkingSelectionGenRef\.current && sessionIdRef\.current === sid\) \{\s*setError/);
+  assert.match(load, /finally \{\s*if \(showLoading && !messagesLoaded && gen === loadSessionGenRef\.current && selectionGen === thinkingSelectionGenRef\.current && sessionIdRef\.current === sid\) setLoading\(false\)/);
+});
+
+test("terminal generation gates preserve a newer agent's active flag", () => {
+  const settled = source.slice(source.indexOf('case "agent_settled"'), source.indexOf('case "prompt_done"'));
+  assert.ok(settled.indexOf("acceptsPromptGeneration(event)") < settled.indexOf("sdkAgentActiveRef.current = false"));
+});
+
+test("empty live thinking is discarded while meaningful assistant content survives", () => {
+  const start = source.indexOf("function hasPersistableAssistantContent(");
+  const body = source.slice(source.indexOf("{", start) + 1, source.indexOf("\n}", start));
+  const hasContent = new Function("message", body);
+  assert.equal(hasContent(null), false);
+  assert.equal(hasContent({ role: "user", content: "hello" }), false);
+  assert.equal(hasContent({ role: "assistant", content: [] }), false);
+  assert.equal(hasContent({ role: "assistant", content: [{ type: "thinking", thinking: " \n " }] }), false);
+  for (const block of [
+    { type: "thinking", thinking: "reasoning" },
+    { type: "text", text: "answer" },
+    { type: "toolCall", name: "read" },
+  ]) {
+    assert.equal(hasContent({ role: "assistant", content: [block] }), true);
+  }
+});
+
+test("replacement and merged transcript pages retain the anchor of their actual head", () => {
+  const start = source.indexOf("      const merged = replaceHistory");
+  const end = source.indexOf("      setActiveLeafId(d.leafId)", start);
+  const apply = new Function(
+    "replaceHistory", "d", "messagesRef", "entryIdsRef", "mergeWindowedHistory", "setData",
+    `const incomingIds = d.context.entryIds ?? []; ${source.slice(start, end)}`,
+  );
+  const incoming = { context: { messages: ["tail"], entryIds: ["tail-id"] }, headAnchored: true };
+  for (const [replace, head, expected] of [
+    [false, "old-id", false], [false, "tail-id", true], [true, "old-id", true],
+  ]) {
+    let result;
+    apply(replace, incoming, { current: ["old"] }, { current: ["old-id"] },
+      () => ({ items: ["old", "tail"], entryIds: [head, "tail-id"] }),
+      (update) => { result = update({ headAnchored: false }); });
+    assert.equal(result.headAnchored, expected);
+  }
+  assert.match(source, /current\?\.sessionId === sid \? \{ \.\.\.current, headAnchored: d\.headAnchored \} : current/);
+  assert.match(source, /history: "transcript",\s*limit: String\(SESSION_MESSAGE_WINDOW\)/);
 });
 
 test("plays the enabled sound once for each extension dialog", () => {

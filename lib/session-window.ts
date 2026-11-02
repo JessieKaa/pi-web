@@ -2,6 +2,7 @@ import type { AgentMessage, SessionContext } from "./types";
 import { isConversationSegmentAnchor } from "./chat-segment-boundary";
 
 export const SESSION_MESSAGE_WINDOW = 80;
+export const SESSION_INITIAL_MESSAGE_WINDOW = 20;
 export const SESSION_WINDOW_INITIAL_BYTES = 512 * 1024;
 export const SESSION_WINDOW_MAX_BYTES = 2 * 1024 * 1024;
 
