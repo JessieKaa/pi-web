@@ -58,6 +58,8 @@ app/api/
   default-cwd/route.ts            POST create ~/pi-cwd-YYYYMMDD
   files/[...path]/route.ts        GET file contents for viewer
   home/route.ts                   GET user home directory
+  local/[...path]/route.ts        local preview proxy with sandboxed documents
+  mcp/route.ts                    GET/POST native Pi 1.0 MCP server management
   models/route.ts                 GET { models, modelList, defaultModel }
   models-config/route.ts          GET/PUT — read/write ~/.pi/agent/models.json
   models-config/catalog/route.ts  GET models.dev pricing presets
@@ -75,6 +77,8 @@ lib/
   file-access.ts       allowed file roots for /api/files and worktrees
   file-paths.ts        client/server path encoding helpers
   markdown.ts          shared markdown helpers
+  mcp-settings.ts      SDK-backed MCP config, trust and login operations
+  local-proxy.ts       loopback preview rewriting and browser isolation
   npx.ts               npx runner used by skill install
   pi-types.ts          local structural types for pi SDK objects
   rpc-manager.ts      AgentSessionWrapper + registry + startRpcSession
@@ -95,6 +99,7 @@ components/
   ChatMinimap.tsx     scroll minimap alongside the message list
   MarkdownBody.tsx    markdown renderer
   ModelsConfig.tsx    modal for editing models.json (opened from sidebar bottom)
+  McpSettings.tsx     native MCP settings page
   PluginsConfig.tsx   modal for installed package plugins
   SkillsConfig.tsx    modal for loaded/search/installable skills
   (FileExplorer.tsx removed — sidebar no longer mounts a file tree)
@@ -173,6 +178,11 @@ Newer pi emits `compaction_start` / `compaction_end`; older versions emitted `au
 - `/api/skills` uses `DefaultResourceLoader` so settings paths, package skills, and project `.agents/skills` are listed the same way the runtime sees them.
 - Skill toggling edits only the `disable-model-invocation` frontmatter key on the target `SKILL.md`; keep that surgical so user formatting survives.
 - `/api/skills/install` shells through `npx skills add ... --agent pi`; project installs run with the selected cwd.
+
+### Pi 1.0 MCP and local previews
+- The four Pi runtime packages are pinned together at `1.0.0`. SDK sessions receive the `codemode`, `tool-search`, and `mcp` builtin factories explicitly; respect their tool exposure settings and the all-tools-off allow-list.
+- `/api/mcp` edits global or trusted-project `mcp.json`. Internal SDK MCP modules resolve from `getPackageDir()`; Vite's development runner does not support `import.meta.resolve`.
+- `/api/local/<port>/...` proxies loopback preview links. Every response carries a CSP sandbox without `allow-same-origin`; browser credentials and cookies stay outside the proxy boundary. Preserve the sandbox for active non-HTML documents too. Cookie login, origin storage, and some script-driven previews require a separate application origin.
 
 ### Auth and model config
 - `ModelsConfig` combines models from `~/.pi/agent/models.json` with provider auth status from pi's `AuthStorage`/`ModelRegistry`.

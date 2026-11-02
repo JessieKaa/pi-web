@@ -2,6 +2,7 @@ const DROP_REQUEST = new Set([
   "authorization",
   "connection",
   "content-length",
+  "cookie",
   "host",
   "keep-alive",
   "proxy-authenticate",
@@ -80,16 +81,6 @@ export function rewriteHtml(html: string, port: number): string {
   return text.replace(/<head[^>]*>/i, (head) => `${head}<base href="${prefix}/">`);
 }
 
-export function rewriteSetCookie(cookie: string, port: number): string {
-  const prefix = `/api/local/${port}`;
-  const stripped = cookie.replace(/;\s*Domain=[^;]*/i, "");
-  if (!/;\s*Path=/i.test(stripped)) return `${stripped}; Path=${prefix}/`;
-  return stripped.replace(/;\s*Path=([^;]*)/i, (_match, path: string) => {
-    const next = path.trim().startsWith("/") ? path.trim() : `/${path.trim()}`;
-    return `; Path=${prefix}${next}`;
-  });
-}
-
 export async function proxyLocal(request: Request): Promise<Response> {
   const incoming = new URL(request.url);
   const target = localTarget(request.url, incoming.port || (incoming.protocol === "https:" ? "443" : "80"));
@@ -119,15 +110,18 @@ export async function proxyLocal(request: Request): Promise<Response> {
   const currentPath = new URL(target.url).pathname;
   upstream.headers.forEach((value, key) => {
     const name = key.toLowerCase();
-    if (name === "set-cookie" || name === "content-length" || name === "content-encoding" || name === "transfer-encoding" || name === "connection") return;
+    if (name === "set-cookie" || name === "clear-site-data" || name === "content-length" || name === "content-encoding" || name === "transfer-encoding" || name === "connection") return;
     if (name === "location") {
       responseHeaders.append("location", rewriteLocation(value, target.port, currentPath));
       return;
     }
     responseHeaders.append(key, value);
   });
-  const cookies = typeof upstream.headers.getSetCookie === "function" ? upstream.headers.getSetCookie() : [];
-  for (const cookie of cookies) responseHeaders.append("set-cookie", rewriteSetCookie(cookie, target.port));
+  // Local services must not inherit Pi Web's origin or browser identity.
+  // Apply to every MIME type, including active SVG/XHTML/PDF documents, and
+  // retain any upstream CSP as an additional, intersecting policy.
+  responseHeaders.append("content-security-policy", "sandbox allow-scripts allow-forms allow-downloads");
+  responseHeaders.set("x-content-type-options", "nosniff");
 
   const type = upstream.headers.get("content-type") ?? "";
   if (!/text\/html|text\/css/i.test(type) || !upstream.body) {
