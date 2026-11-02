@@ -629,7 +629,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (activeLeafIdRef.current && !followCurrentLeaf) params.set("leafId", activeLeafIdRef.current);
       const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}?${params}`);
       if (res.status === 404) {
-        if (showLoading && gen === loadSessionGenRef.current && runId === promptRunIdRef.current && selectionGen === thinkingSelectionGenRef.current && sessionIdRef.current === sid) {
+        if (gen === loadSessionGenRef.current && runId === promptRunIdRef.current && selectionGen === thinkingSelectionGenRef.current && sessionIdRef.current === sid) {
           setData(null);
           setActiveLeafId(null);
           replaceMessages([]);
@@ -680,7 +680,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
 
       messagesLoaded = true;
-      if (showLoading) setLoading(false);
+      // A foreground load may have been superseded by this background refresh.
+      setLoading(false);
       if (!includeState) return null;
 
       try {
@@ -714,7 +715,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       return null;
     } finally {
-      if (showLoading && !messagesLoaded && gen === loadSessionGenRef.current && selectionGen === thinkingSelectionGenRef.current && sessionIdRef.current === sid) setLoading(false);
+      if (!messagesLoaded && gen === loadSessionGenRef.current && selectionGen === thinkingSelectionGenRef.current && sessionIdRef.current === sid) setLoading(false);
     }
   // textDeltaBatcher is a stable ref-owned instance; it must be a dependency
   // so the flush inside loadSession always sees the current instance.
@@ -787,6 +788,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const loadOlderHistory = useCallback(async () => {
     const sid = sessionIdRef.current;
     const before = entryIdsRef.current[0];
+    const selectionGen = thinkingSelectionGenRef.current;
     if (!sid || !before || !historyHasMoreRef.current || loadingOlderRef.current) return 0;
     loadingOlderRef.current = true;
     setLoadingOlderHistory(true);
@@ -801,6 +803,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       });
       if (activeLeafIdRef.current) params.set("leafId", activeLeafIdRef.current);
       const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}/context?${params}`);
+      if (sessionIdRef.current !== sid || selectionGen !== thinkingSelectionGenRef.current || entryIdsRef.current[0] !== before) return 0;
       if (res.status === 409) {
         // A compact/migration can rewrite a JSONL while an older page is in
         // flight. Drop stale paged rows before rebuilding the selected path.
@@ -812,7 +815,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       if (!res.ok) return 0;
       const d = await res.json() as SessionData;
-      if (sessionIdRef.current !== sid || entryIdsRef.current[0] !== before) return 0;
+      if (sessionIdRef.current !== sid || selectionGen !== thinkingSelectionGenRef.current || entryIdsRef.current[0] !== before) return 0;
       const olderMessages = d.context.messages ?? [];
       const olderIds = d.context.entryIds ?? [];
       if (olderIds.length === 0) {
@@ -1204,13 +1207,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // Bail out before loadSession too: a stale finish for a previous run
     // must not overwrite the messages of the run currently streaming.
     if (promptRunIdRef.current !== runId || sid !== sessionIdRef.current) return;
+    const lifecycleGeneration = agentLifecycleGenerationRef.current;
+    const selectionGen = thinkingSelectionGenRef.current;
     try {
       if (sid) {
         await loadSession(sid, false, false, true);
-        refreshContextUsage(sid);
       }
     } finally {
-      if (promptRunIdRef.current !== runId || sid !== sessionIdRef.current) return;
+      if (
+        promptRunIdRef.current !== runId
+        || sid !== sessionIdRef.current
+        || selectionGen !== thinkingSelectionGenRef.current
+        || lifecycleGeneration !== agentLifecycleGenerationRef.current
+      ) return;
+      if (sid) refreshContextUsage(sid);
       const promptWasPending = rpcPromptPendingRef.current;
       const agentWasActive = sdkAgentActiveRef.current;
       rpcPromptPendingRef.current = false;
@@ -1262,10 +1272,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     while (agentRunningRef.current && Date.now() - startedAt < PROMPT_SETTLE_MAX_MS) {
       if (sessionIdRef.current !== sid || (runId !== undefined && promptRunIdRef.current !== runId)) return;
       try {
+        const lifecycleGeneration = agentLifecycleGenerationRef.current;
         const res = await fetch(`/api/agent/${encodeURIComponent(sid)}`);
         if (res.ok) {
           const data = await res.json() as { running?: boolean; state?: AgentStateResponse };
-          if (sessionIdRef.current !== sid) return;
+          if (sessionIdRef.current !== sid || (runId !== undefined && promptRunIdRef.current !== runId)) return;
+          if (lifecycleGeneration !== agentLifecycleGenerationRef.current) continue;
           const state = data.state;
           if (!data.running || !state || (!state.isStreaming && !state.isPromptRunning)) {
             await finishPromptWithoutStream(sid, runId);
@@ -1315,6 +1327,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const reconcileAgentState = useCallback(async (sid: string) => {
     if (!agentRunningRef.current || sessionIdRef.current !== sid) return;
     const runId = promptRunIdRef.current;
+    const lifecycleGeneration = agentLifecycleGenerationRef.current;
     try {
       const res = await fetch(`/api/agent/${encodeURIComponent(sid)}`);
       if (!res.ok) return;
@@ -1322,7 +1335,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // A slow response can straddle a run boundary (previous run finished
       // and the user already started the next one while this request was in
       // flight) — everything in it is stale, drop it.
-      if (sessionIdRef.current !== sid || promptRunIdRef.current !== runId) return;
+      if (sessionIdRef.current !== sid || promptRunIdRef.current !== runId || lifecycleGeneration !== agentLifecycleGenerationRef.current) return;
       const state = data.state;
       // Mirror compaction state unconditionally: a missed compaction_end
       // would otherwise leave the "Stop compaction" UI stuck. No state
@@ -1361,7 +1374,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const sid = sessionIdRef.current;
       if (!sid) return;
       if (agentRunningRef.current) void reconcileAgentState(sid);
-      else void loadSession(sid, false, false, true);
+      else void loadSession(sid);
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") sync();
@@ -2660,8 +2673,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     sessionIdRef.current = sid;
     activeLeafIdRef.current = null;
     setActiveLeafId(null);
-    // Keep the previous session visible behind the loading veil. Clearing it
-    // turns a short fetch into a full-screen blank state on slow links.
+    // Keep the previous session visible behind the loading veil, while every
+    // superseding fetch merges against only the newly selected session.
+    if (!ownPromotion) messagesRef.current = [];
     setEntryIds([]);
     setHistoryHasMore(false);
 

@@ -139,7 +139,7 @@ test("reloads the session when the tab becomes visible after a turn", () => {
   );
   assert.match(recoverySource, /visibilitychange/);
   assert.match(recoverySource, /pageshow/);
-  assert.match(recoverySource, /else void loadSession\(sid, false, false, true\)/);
+  assert.match(recoverySource, /else void loadSession\(sid\)/);
   assert.match(recoverySource, /agentRunning\s*\?\s*setInterval\(sync, AGENT_STATE_RECONCILE_MS\)/);
 });
 
@@ -400,6 +400,7 @@ test("switching sessions reloads without remounting ChatWindow", () => {
     source.indexOf("  // Read-only history mode:"),
   );
   assert.doesNotMatch(selection, /replaceMessages\(\[\]\)/);
+  assert.match(selection, /if \(!ownPromotion\) messagesRef\.current = \[\]/);
   assert.match(source, /if \(loadedSessionIdRef\.current === sid\) return/);
 });
 
@@ -681,7 +682,7 @@ test("persisted reloads fence history, state, and loading errors to the selected
   const load = source.slice(source.indexOf("  const loadSession = useCallback"), source.indexOf("  const refreshContextUsage"));
   assert.equal((load.match(/runId !== promptRunIdRef\.current/g) ?? []).length, 2);
   assert.match(load, /catch \(e\) \{\s*if \(gen === loadSessionGenRef\.current && runId === promptRunIdRef\.current && selectionGen === thinkingSelectionGenRef\.current && sessionIdRef\.current === sid\) \{\s*setError/);
-  assert.match(load, /finally \{\s*if \(showLoading && !messagesLoaded && gen === loadSessionGenRef\.current && selectionGen === thinkingSelectionGenRef\.current && sessionIdRef\.current === sid\) setLoading\(false\)/);
+  assert.match(load, /finally \{\s*if \(!messagesLoaded && gen === loadSessionGenRef\.current && selectionGen === thinkingSelectionGenRef\.current && sessionIdRef\.current === sid\) setLoading\(false\)/);
 });
 
 test("terminal generation gates preserve a newer agent's active flag", () => {
