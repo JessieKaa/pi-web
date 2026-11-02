@@ -32,8 +32,10 @@ export function McpSettings({ cwd, onReloaded }: { cwd?: string; onReloaded?: ()
   const [paste, setPaste] = useState("");
   const [scope, setScope] = useState<"global" | "project">("global");
   const [exposure, setExposure] = useState<Exposure>("codemode");
-  const [trust, setTrust] = useState(false);
+  const [approvedCwd, setApprovedCwd] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
+  const trust = approvedCwd === cwd;
+  const needsProjectTrust = scope === "project" && (!data || !data.requiresTrust || !data.trusted);
 
   const load = useCallback(async () => {
     if (!cwd) return;
@@ -90,10 +92,10 @@ export function McpSettings({ cwd, onReloaded }: { cwd?: string; onReloaded?: ()
         <select aria-label={t("mcp.exposure")} value={exposure} onChange={(event) => setExposure(event.target.value as Exposure)}>
           {exposures.map((item) => <option key={item} value={item}>{t(`mcp.exposure.${item}`)}</option>)}
         </select>
-        {scope === "project" && data?.requiresTrust && !data.trusted && (
-          <label><input type="checkbox" checked={trust} onChange={(event) => setTrust(event.target.checked)} /> {t("mcp.trust")}</label>
+        {needsProjectTrust && (
+          <label><input type="checkbox" checked={trust} onChange={(event) => setApprovedCwd(event.target.checked ? cwd : null)} /> {t("mcp.trust")}</label>
         )}
-        <button type="button" disabled={busy !== "" || !name.trim() || !paste.trim()} onClick={() => void send("add", { name, paste, scope, exposure, trust })}>{t("mcp.add")}</button>
+        <button type="button" disabled={busy !== "" || !name.trim() || !paste.trim() || (needsProjectTrust && !trust)} onClick={() => void send("add", { name, paste, scope, exposure, trust: needsProjectTrust && trust })}>{t("mcp.add")}</button>
       </section>
       {(data?.servers ?? []).map((server) => (
         <section className="settings-form-section" key={`${server.scope}:${server.name}`}>
