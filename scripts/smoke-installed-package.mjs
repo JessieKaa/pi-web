@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createRequire } from "node:module";
+import { createRequire, findPackageJSON } from "node:module";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { dirname, isAbsolute, join, parse } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { smokeAllRoutes } from "./tanstack-route-smoke.mjs";
+import { assertInstalledUndici } from "./assert-installed-undici.mjs";
 
 const tarballPath = process.argv[2] || "";
 assert.ok(tarballPath && isAbsolute(tarballPath), "tarball path must be absolute");
@@ -41,9 +42,13 @@ const npmExecutable = process.platform === "win32" ? "npm.cmd" : "npm";
 
 const npmInstall = await run(npmExecutable, ["init", "-y"], { stdio: "inherit" });
 assert.equal(npmInstall.code, 0, "npm init failed");
-const install = await run(npmExecutable, ["install", "--ignore-scripts", tarballPath], { stdio: "inherit" });
+const install = await run(npmExecutable, ["install", "--ignore-scripts", "--no-audit", "--no-fund", tarballPath], { stdio: "inherit" });
 assert.equal(install.code, 0, `npm install failed: ${install.stderr}`);
 assert.ok(existsSync(installedBin), `installed bin missing: ${installedBin}`);
+
+// Fail before starting the server: the SDK may shadow the patched root copy.
+const installedPackageRoot = join(projectDir, "node_modules", "@agegr", "pi-web");
+const installedUndici = assertInstalledUndici(installedPackageRoot);
 
 // The publication tarball must not carry the traced dependency copy; the
 // installed package resolves @earendil-works/* from the project's own
@@ -100,10 +105,9 @@ async function waitFor(url, init) {
   throw new Error(`server did not become ready: ${url}\n${serverLogs}`);
 }
 
-const installedPackageRoot = join(projectDir, "node_modules", "@agegr", "pi-web");
 const installedRequire = createRequire(join(installedPackageRoot, "package.json"));
 const stagedPkg = installedRequire("./package.json");
-const resolveFromInstalled = (name) => import.meta.resolve(name, pathToFileURL(join(installedPackageRoot, "package.json")).href);
+const resolveFromInstalled = (name) => findPackageJSON(name, pathToFileURL(join(installedPackageRoot, "package.json")).href);
 
 function packageJsonFor(resolveFrom, name) {
   let directory = dirname(fileURLToPathSafe(resolveFrom));
@@ -217,6 +221,7 @@ try {
   console.log(JSON.stringify({
     projectDir,
     versions,
+    installedUndici,
     root: root.status,
     sessions: sessions.status,
     manifest: manifest.status,

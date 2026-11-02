@@ -33,7 +33,9 @@ npm run pack:tanstack
 
 This runs the full pipeline: publication build into a fresh external `PI_WEB_TANSTACK_OUTPUT_DIR`, runtime-package verification, staging outside the repository, `npm pack --json`, fresh install of the exact tarball, and installed-package smoke (root, sessions, manifest, service worker, security, 41-route matrix). Review the printed tarball path, size, and integrity hash.
 
-Then publish the reviewed artifact only:
+**Pi 1.0 release gate:** the smoke must verify Undici from both the installed first-party package and the installed SDK before starting the server. A root-copy-only check can miss SDK Undici 8.10.2. The current staging declarations remain affected; a first-party shrinkwrap alone still fails direct-tarball consumption on npm 10.9.4. Treat a failed gate as a release blocker. See [the publication investigation](npm-undici-publication.md) for exact fixture results and the remaining installation-contract decision.
+
+Then publish the reviewed artifact only after every gate passes:
 
 ```bash
 npm publish ./<path-to-exact-tarball>.tgz --access public

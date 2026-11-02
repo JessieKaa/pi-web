@@ -2,7 +2,6 @@ import {
   createHash,
 } from "node:crypto";
 import {
-  existsSync,
   mkdtempSync,
   readFileSync,
   statSync,
@@ -65,11 +64,11 @@ try {
   const packEntry = Array.isArray(packEntries) ? packEntries[0] : packEntries;
   const tarballPath = join(stageDir, packEntry.filename);
 
-  if (existsSync("scripts/smoke-installed-package.mjs")) {
-    run(process.execPath, ["scripts/smoke-installed-package.mjs", tarballPath], {
-      env: { ...process.env, PI_WEB_TANSTACK_SMOKE_PORT: process.env.PI_WEB_TANSTACK_SMOKE_PORT || "30147" },
-    });
-  }
+  // The installed-dependency security gate is mandatory. A missing smoke script
+  // must fail the release rather than silently producing an unverified artifact.
+  run(process.execPath, ["scripts/smoke-installed-package.mjs", tarballPath], {
+    env: { ...process.env, PI_WEB_TANSTACK_SMOKE_PORT: process.env.PI_WEB_TANSTACK_SMOKE_PORT || "30147" },
+  });
 
   const tarballStat = statSync(tarballPath);
   const integrity = createHash("sha512").update(readFileSync(tarballPath)).digest("hex");
