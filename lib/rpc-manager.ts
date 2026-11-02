@@ -179,7 +179,11 @@ class PlainTextTheme extends Theme {
 const PLAIN_TEXT_THEME = new PlainTextTheme();
 const CUSTOM_UI_KEYBINDINGS = new TuiKeybindingsManager(TUI_KEYBINDINGS);
 
-function withExtensionTools(session: AgentSessionLike, toolNames: string[]): string[] {
+function withExtensionTools(
+  session: AgentSessionLike,
+  toolNames: string[],
+  suspendedModelOnlyTools: ReadonlySet<string> = new Set(),
+): string[] {
   if (toolNames.length === 0) return [];
 
   const codingToolNames = new Set(CODING_TOOL_NAMES);
@@ -189,8 +193,8 @@ function withExtensionTools(session: AgentSessionLike, toolNames: string[]): str
     .filter((tool) => !codingToolNames.has(tool.name))
     .filter((tool) => {
       const exposure = tool.exposure ?? "direct";
-      // ponytail: model-only stays on only if settings already activated it; MCP codemode tools must not be declared
-      if (exposure === "model-only") return active.has(tool.name);
+      // Preserve helpers activated by settings/MCP, including those suspended by None.
+      if (exposure === "model-only") return active.has(tool.name) || suspendedModelOnlyTools.has(tool.name);
       return exposure === "direct";
     })
     .map((tool) => tool.name);
@@ -231,6 +235,7 @@ export class AgentSessionWrapper {
   private extensionBindingPromise: Promise<void> | null = null;
   private extensionBindingError: unknown = null;
   private forceEmptySystemPrompt = false;
+  private suspendedModelOnlyTools = new Set<string>();
   private exactSystemPrompt: string | null = null;
   private unsubscribe: (() => void) | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -991,8 +996,17 @@ export class AgentSessionWrapper {
 
       case "set_tools": {
         const toolNames = command.toolNames as string[];
+        if (toolNames.length === 0) {
+          const active = new Set(this.inner.getActiveToolNames());
+          for (const tool of this.inner.getAllTools()) {
+            if (tool.exposure === "model-only" && active.has(tool.name)) {
+              this.suspendedModelOnlyTools.add(tool.name);
+            }
+          }
+        }
         this.setForceEmptySystemPrompt(toolNames.length === 0);
-        this.inner.setActiveToolsByName(withExtensionTools(this.inner, toolNames));
+        this.inner.setActiveToolsByName(withExtensionTools(this.inner, toolNames, this.suspendedModelOnlyTools));
+        if (toolNames.length > 0) this.suspendedModelOnlyTools.clear();
         this.syncSystemPromptOverride();
         return null;
       }

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { getAgentDir, type ModelRuntime, type SettingsManager } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, resolveModelScopeWithDiagnostics, type ModelRuntime, type SettingsManager } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "./atomic-file";
 import { invalidateModelsCache } from "./models-cache";
 import { readModelsConfig } from "./models-config-store";
@@ -54,7 +54,9 @@ export function removeNoMatchPatterns(
     if (!normalized || normalized.includes("*") || normalized.includes("?") || normalized.includes("[")) return true;
     const base = normalized.replace(/:(off|minimal|low|medium|high|xhigh|max)$/, "");
     if ([...availableKeys].some((key) => key === base || key.endsWith(`/${base}`))) return true;
-    const provider = base.slice(0, base.indexOf("/"));
+    const slash = base.indexOf("/");
+    if (slash < 0) return true; // Bare references may be fuzzy patterns.
+    const provider = base.slice(0, slash);
     // A provider that failed to load must keep its patterns; only drop an exact
     // ref when that provider is present and this model is gone.
     return !provider || !loadedProviders.has(provider);
@@ -104,10 +106,19 @@ export async function adoptCustomModels(
   const disabled = new Set(readDisabledCustomModels().filter((key) => custom.has(key)));
   const available = await modelRuntime.getAvailable();
   const availableKeys = new Set(available.map((model) => `${model.provider}/${model.id}`));
-  const cleanedPatterns = removeNoMatchPatterns(
-    removeMissingCustomModelKeys(patterns, custom, availableKeys),
-    availableKeys,
+  const { diagnostics } = await resolveModelScopeWithDiagnostics(
+    patterns.map((pattern) => pattern.trim()),
+    { getAvailable: async () => available } as ModelRuntime,
   );
+  // Only prune SDK-confirmed misses: exact references are case-insensitive and
+  // fuzzy patterns may match model names as well as ids, including thinking pins.
+  const unmatched = new Set(diagnostics.filter((item) => item.code === "no-match").map((item) => item.pattern));
+  const unmatchedPatterns = patterns.filter((pattern) => unmatched.has(pattern.trim()));
+  const retained = new Set(removeNoMatchPatterns(
+    removeMissingCustomModelKeys(unmatchedPatterns, custom, availableKeys),
+    availableKeys,
+  ));
+  const cleanedPatterns = patterns.filter((pattern) => !unmatched.has(pattern.trim()) || retained.has(pattern));
   const scope = await resolveVisibleModels(modelRuntime, cleanedPatterns);
   const visible = new Set(scope.visible.map((model) => `${model.provider}/${model.id}`));
   const missing = missingCustomModelKeys({
