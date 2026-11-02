@@ -8,6 +8,7 @@ npm run dev   # port 30141
 
 Typecheck: `node_modules/.bin/tsc --noEmit`  
 Lint: `npm run lint`  
+Dependency security pins and the Pi SDK shrinkwrap exception: `docs/dependency-security.md`. Preserve the reviewed root lock and run the dependency-security tests after reinstalling or regenerating it.
 **Never run `npm run build` or `npm run pack:tanstack` during dev** — the TanStack/Nitro production build writes to an external `PI_WEB_TANSTACK_OUTPUT_DIR` and can interfere with `npm run dev`. The repository never contains `.output`.
 
 ---
