@@ -47,7 +47,7 @@ const callbacks = { onSelect: noop, onControl: async () => {} };
 
 test("tree renders complete nested nodes with selected row marked", () => {
   const child = node("child", "running", { children: [node("grand", "inactive")] });
-  const html = render(React.createElement(SubagentTree, { nodes: [child], selectedSessionId: "child", callbacks }));
+  const html = render(React.createElement(SubagentTree, { nodes: [child], selectedSessionId: "child", rpcAvailable: true, callbacks }));
   assert.match(html, /role="tree"/);
   assert.match(html, /task child/);
   assert.match(html, /task grand/);
@@ -60,7 +60,7 @@ test("tree renders complete nested nodes with selected row marked", () => {
 
 test("tree renders disabled starting placeholders with their bounded task text", () => {
   const placeholder = node(null, "starting", { task: "ghost agent" });
-  const html = render(React.createElement(SubagentTree, { nodes: [placeholder], selectedSessionId: null, callbacks }));
+  const html = render(React.createElement(SubagentTree, { nodes: [placeholder], selectedSessionId: null, rpcAvailable: true, callbacks }));
   assert.match(html, /ghost agent/);
   assert.match(html, /disabled/);
   assert.match(html, /Starting/);
@@ -68,7 +68,7 @@ test("tree renders disabled starting placeholders with their bounded task text",
 
 test("tree row shows the agent role on its own line above the bounded task", () => {
   const child = node("child", "running", { agent: "worker", task: "Inspect RPC" });
-  const html = render(React.createElement(SubagentTree, { nodes: [child], selectedSessionId: null, callbacks }));
+  const html = render(React.createElement(SubagentTree, { nodes: [child], selectedSessionId: null, rpcAvailable: true, callbacks }));
   // The task text still appears; the agent is a separate uppercase role label, not inline with it.
   assert.match(html, /Inspect RPC/);
   assert.match(html, /subagent-tree-agent[^>]*>worker/);
@@ -77,7 +77,7 @@ test("tree row shows the agent role on its own line above the bounded task", () 
 
 test("tree row omits the task line when the durable task is empty", () => {
   const child = node("child", "inactive", { agent: "worker", task: "" });
-  const html = render(React.createElement(SubagentTree, { nodes: [child], selectedSessionId: null, callbacks }));
+  const html = render(React.createElement(SubagentTree, { nodes: [child], selectedSessionId: null, rpcAvailable: true, callbacks }));
   assert.match(html, /subagent-tree-agent[^>]*>worker/);
   assert.doesNotMatch(html, /subagent-tree-task/);
 });
@@ -94,9 +94,47 @@ test("tree rows stack agent, task, and status instead of overlapping in 36px", (
 test("tree shows elapsed time when present and hides it otherwise", () => {
   const active = node("a", "running", { elapsedMs: 83_000 });
   const plain = node("b", "inactive");
-  const html = render(React.createElement(SubagentTree, { nodes: [active, plain], selectedSessionId: null, callbacks }));
+  const html = render(React.createElement(SubagentTree, { nodes: [active, plain], selectedSessionId: null, rpcAvailable: true, callbacks }));
   assert.match(html, /1m 23s/);
   assert.doesNotMatch(html, /0s/);
+});
+
+test("tree rows expose a stop control for running and queued children", () => {
+  const running = node("child", "running");
+  const queued = node("queued-child", "queued", {
+    canSteer: false,
+    canInterrupt: true,
+  });
+  const done = node("done-child", "complete", { canSteer: false, canInterrupt: false });
+  const html = render(React.createElement(SubagentTree, {
+    nodes: [running, queued, done],
+    selectedSessionId: null,
+    rpcAvailable: true,
+    callbacks,
+  }));
+  assert.equal((html.match(/class="subagent-tree-stop"/g) ?? []).length, 2);
+  assert.match(html, /aria-label="Stop this subagent"/);
+});
+
+test("tree rows hide the stop control while the runtime is unreachable", () => {
+  const html = render(React.createElement(SubagentTree, {
+    nodes: [node("child", "running")],
+    selectedSessionId: null,
+    rpcAvailable: false,
+    callbacks,
+  }));
+  assert.doesNotMatch(html, /class="subagent-tree-stop"/);
+});
+
+test("a queued child is stoppable from the tree without opening it", () => {
+  const html = render(React.createElement(SubagentTree, {
+    nodes: [node("queued-child", "queued", { canSteer: false, canInterrupt: true })],
+    selectedSessionId: null,
+    rpcAvailable: true,
+    callbacks,
+  }));
+  assert.match(html, /data-subagent-state="queued"/);
+  assert.match(html, /class="subagent-tree-stop"/);
 });
 
 test("tree exposes semantic group nesting with positional ARIA and real disclosure buttons", () => {
@@ -104,7 +142,7 @@ test("tree exposes semantic group nesting with positional ARIA and real disclosu
     children: [node("grand", "inactive", { children: [node("great", "complete")] })],
   });
   const other = node("other", "running");
-  const html = render(React.createElement(SubagentTree, { nodes: [child, other], selectedSessionId: null, callbacks }));
+  const html = render(React.createElement(SubagentTree, { nodes: [child, other], selectedSessionId: null, rpcAvailable: true, callbacks }));
   assert.match(html, /role="tree"/);
   assert.match(html, /role="treeitem"/);
   assert.match(html, /role="group"/);
@@ -264,17 +302,16 @@ test("breadcrumb exposes a durable return-to-main action while the tree reloads"
   })), /data-subagent-return-to-root="true"/);
 });
 
-test("running composer exposes steer submit and soft interrupt without a stop", () => {
+test("running composer exposes steer submit and stop", () => {
   const html = render(React.createElement(SubagentComposer, {
     node: node("child", "running"),
     rpcAvailable: true,
     onControl: async () => {},
     onInterrupt: async () => {},
   }));
-  assert.match(html, /aria-label="Pause this subagent \(resumable\)"/);
+  assert.match(html, /aria-label="Stop this subagent"/);
   assert.match(html, /aria-label="Steer"/);
   assert.match(html, /Send a steering message/);
-  assert.doesNotMatch(html, /aria-label="Stop"/);
 });
 
 test("a paused child gets no composer: only the parent can restart it", () => {
@@ -286,7 +323,7 @@ test("a paused child gets no composer: only the parent can restart it", () => {
   }));
   assert.match(html, /Live controls are unavailable/);
   assert.doesNotMatch(html, /<textarea/);
-  assert.doesNotMatch(html, /Pause this subagent/);
+  assert.doesNotMatch(html, /Stop this subagent/);
 });
 
 test("terminal, inactive, placeholder, and unavailable modes are read-only", () => {

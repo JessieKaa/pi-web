@@ -2044,6 +2044,7 @@ export function AppShell() {
                   <SubagentTree
                     nodes={subagents.data.nodes}
                     selectedSessionId={childSelected && selectedSession ? selectedSession.id : null}
+                    rpcAvailable={subagents.data.rpcAvailable === true}
                     initialFocus
                     callbacks={{
                       onSelect: handleSubagentSelect,

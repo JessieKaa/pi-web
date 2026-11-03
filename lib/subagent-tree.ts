@@ -58,10 +58,11 @@ const LIVE_STATES = new Set<SubagentLifecycleState>([
 ]);
 
 function controlsFor(state: SubagentLifecycleState): Pick<SubagentTreeNode, "canSteer" | "canInterrupt"> {
-  // Steering and interrupting both go through the child's own wrapper, which only
-  // starts on a live turn — a queued child accepts neither, so it gets no controls.
+  // Steering goes through the child's live wrapper, which only exists for a live
+  // turn. Cancelling also covers a queued run: the controller drops it from the
+  // queue before it starts, so it must stay reachable from the tree.
   const active = state === "running" || state === "needs_attention";
-  return { canSteer: active, canInterrupt: active };
+  return { canSteer: active, canInterrupt: active || state === "queued" };
 }
 
 function lifecycleFromRun(entry: SubagentRunEntry): SubagentLifecycleState {

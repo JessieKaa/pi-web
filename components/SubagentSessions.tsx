@@ -113,11 +113,14 @@ export function nextFocusableIndex(rows: TreeRow[], from: number, direction: 1 |
 export function SubagentTree({
   nodes,
   selectedSessionId,
+  rpcAvailable,
   callbacks,
   initialFocus = false,
 }: {
   nodes: SubagentTreeNode[];
   selectedSessionId: string | null;
+  /** Rows can only be stopped while the runtime that owns them is reachable. */
+  rpcAvailable: boolean;
   callbacks: SubagentTreeCallbacks;
   /** Focus the first row on open (top-panel popover). The passive desktop card stays off. */
   initialFocus?: boolean;
@@ -125,6 +128,8 @@ export function SubagentTree({
   const { t } = useI18n();
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
+  const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const [stopError, setStopError] = useState<string | null>(null);
   const rowRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -190,6 +195,21 @@ export function SubagentTree({
     });
   }, []);
 
+  // Stop from the tree itself: opening the child transcript first was the only
+  // way to cancel a run, which made running children look unstoppable.
+  const stop = useCallback(async (node: SubagentTreeNode) => {
+    if (node.sessionId === null) return;
+    setStoppingId(node.sessionId);
+    setStopError(null);
+    try {
+      await callbacks.onControl("interrupt", node.sessionId);
+    } catch (stopFailure) {
+      setStopError(stopFailure instanceof Error ? stopFailure.message : String(stopFailure));
+    } finally {
+      setStoppingId(null);
+    }
+  }, [callbacks]);
+
   // When the whole tree settles (no live subagent remains — the task ended),
   // fold every branch so the finished hierarchy reads as a compact summary.
   // A settled snapshot is static (polling stops), so a later manual expand
@@ -213,6 +233,10 @@ export function SubagentTree({
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (visibleRows.length === 0) return;
+    // Row controls own their own keys: Enter on the stop button must not also
+    // navigate into that child (the roving focus index is not the event target).
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(".subagent-tree-stop")) return;
     const index = focusIndex;
     const row = visibleRows[index];
     if (!row) return;
@@ -345,6 +369,18 @@ export function SubagentTree({
               {detail ? <span className="subagent-tree-detail">{detail}</span> : null}
             </span>
           </button>
+          {rpcAvailable && node.canInterrupt && node.sessionId !== null ? (
+            <button
+              type="button"
+              className="subagent-tree-stop"
+              aria-label={t("subagents.stop")}
+              title={t("subagents.stop")}
+              disabled={stoppingId === node.sessionId}
+              onClick={(event) => { event.stopPropagation(); void stop(node); }}
+            >
+              <CircleStop size={13} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
         {nested ? (
           <div role="group" key={`${id}-group`} className="subagent-tree-group">
@@ -384,6 +420,9 @@ export function SubagentTree({
       onKeyDown={handleKeyDown}
       style={{ display: "flex", flexDirection: "column", gap: 2, padding: 4, overflowX: "hidden", overflowY: "auto" }}
     >
+      {stopError ? (
+        <div className="subagent-tree-error" role="alert">{stopError}</div>
+      ) : null}
       {visibleRows.length === 0 ? (
         <div style={{ padding: "10px 8px", color: "var(--text-muted)", fontSize: "var(--text-meta)", fontStyle: "italic" }}>
           {t("subagents.empty")}
@@ -429,8 +468,8 @@ export function findSubagentNode(
 }
 
 /**
- * Compact right-gutter card for the recursive subagent tree. Visibility and
- * navigation only: controls stay in the child transcript composer.
+ * Compact right-gutter card for the recursive subagent tree. Navigation only:
+ * cancelling a run happens on the row itself or in the child transcript.
  */
 export function DesktopSubagentCard({
   nodes,
@@ -501,6 +540,7 @@ export function DesktopSubagentCard({
         <SubagentTree
           nodes={nodes}
           selectedSessionId={selectedSessionId}
+          rpcAvailable={rpcAvailable}
           callbacks={callbacks}
         />
       ) : null}
@@ -776,8 +816,8 @@ export function SubagentComposer({
           <button
             type="button"
             disabled={busy}
-            aria-label={t("subagents.interrupt")}
-            title={t("subagents.interrupt")}
+            aria-label={t("subagents.stop")}
+            title={t("subagents.stop")}
             onClick={() => void interrupt()}
             style={{
               display: "inline-flex",

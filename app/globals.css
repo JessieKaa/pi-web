@@ -4994,6 +4994,31 @@ span.subagent-tree-disclosure { cursor: default; }
   font-size: var(--text-meta);
 }
 .subagent-tree-group { display: flex; flex-direction: column; gap: 2px; }
+.subagent-tree-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-top: 8px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.subagent-tree-stop:hover { color: var(--text); border-color: var(--text-muted); }
+.subagent-tree-stop:disabled { cursor: wait; opacity: 0.6; }
+.subagent-tree-stop:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.subagent-tree-error {
+  margin: 2px 4px 4px;
+  color: var(--error);
+  font-size: var(--text-meta);
+  line-height: var(--leading-ui);
+  overflow-wrap: anywhere;
+}
 .subagent-tree-row .subagent-state-dot { margin-top: 5px; }
 .subagent-state-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: var(--text-dim); }
 .subagent-state-dot[data-subagent-state="running"],

@@ -802,7 +802,7 @@ export const zhCNLocale: LocalePlugin = {
     "subagents.empty": "暂无子代理会话。",
     "subagents.readOnly": "此会话的实时控制不可用。",
     "subagents.steer": "引导",
-    "subagents.interrupt": "暂停该子代理（可恢复）",
+    "subagents.stop": "停止该子代理",
     "subagents.expand": "展开",
     "subagents.collapse": "收起",
     "subagents.steerPlaceholder": "发送引导消息…",

@@ -802,7 +802,7 @@ export const enLocale: LocalePlugin = {
     "subagents.empty": "No subagent sessions yet.",
     "subagents.readOnly": "Live controls are unavailable for this session.",
     "subagents.steer": "Steer",
-    "subagents.interrupt": "Pause this subagent (resumable)",
+    "subagents.stop": "Stop this subagent",
     "subagents.expand": "Expand",
     "subagents.collapse": "Collapse",
     "subagents.steerPlaceholder": "Send a steering message…",

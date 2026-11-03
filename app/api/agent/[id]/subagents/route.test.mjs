@@ -302,7 +302,7 @@ test("POST maps runtime control failures to 409", async () => {
   }
 });
 
-test("GET reports a queued child as queued without controls", async () => {
+test("GET reports a queued child as queued and cancellable but not steerable", async () => {
   const runs = new Map([
     ["child", { sessionId: "child", status: "queued", profile: "worker", description: "Waiting for a slot", createdAt: "2026-01-01T00:00:01.000Z" }],
   ]);
@@ -313,8 +313,9 @@ test("GET reports a queued child as queued without controls", async () => {
   const child = body.nodes.find((node) => node.sessionId === "child");
   assert.equal(child.state, "queued");
   assert.equal(child.task, "Waiting for a slot");
+  // Steering needs a live wrapper; cancelling drops the queued run instead.
   assert.equal(child.canSteer, false);
-  assert.equal(child.canInterrupt, false);
+  assert.equal(child.canInterrupt, true);
 });
 
 test("POST rejects an unknown control action", async () => {
