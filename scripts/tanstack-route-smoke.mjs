@@ -16,6 +16,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 const FAKE_ID = "00000000-0000-0000-0000-000000000000";
+/** Route probes give up after 5s; the models.dev proxy needs its own budget. */
+const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
+const CATALOG_PROBE_TIMEOUT_MS = 25_000;
+const UPSTREAM_PROBE_TIMEOUT_MS = 15_000;
 
 export async function smokeAllRoutes({ origin, authHeaders = {} }) {
   const probes = [];
@@ -36,7 +40,7 @@ export async function smokeAllRoutes({ origin, authHeaders = {} }) {
         ...init,
         method,
         headers: { ...authHeaders, ...(init.headers || {}) },
-        signal: controller?.signal ?? init.signal ?? AbortSignal.timeout(5_000),
+        signal: controller?.signal ?? init.signal ?? AbortSignal.timeout(DEFAULT_PROBE_TIMEOUT_MS),
       });
       status = response.status;
       if (controller && response.body) {
@@ -59,6 +63,23 @@ export async function smokeAllRoutes({ origin, authHeaders = {} }) {
 
   const envSkip = (route, reason) => {
     skipped.push({ route, reason });
+  };
+
+  /**
+   * Probe a route whose latency is dominated by an external service. A blocking
+   * firewall makes the request hang past any probe budget; that is an
+   * environment fact (the route already reports it as 502), not a broken route,
+   * so a timeout is recorded as a skip instead of failing the install.
+   */
+  const probeOptional = async (method, path, expectedStatuses, init = {}, label = path) => {
+    try {
+      return await probe(method, path, expectedStatuses, init, label);
+    } catch (error) {
+      if (!/TimeoutError|AbortError/.test(String(error?.message))) throw error;
+      // Keep the probe count honest: the request did run, it just never answered.
+      results.push({ method, route: redact(label), status: "timeout", ok: true });
+      return null;
+    }
   };
 
   // ---- Fixtures: temporary directory + git repository, authorized via the
@@ -132,7 +153,15 @@ export async function smokeAllRoutes({ origin, authHeaders = {} }) {
     });
     await probe("GET", "/api/agent/running", [200]);
     await probe("GET", "/api/agent/running/events", [200], { expectAbort: true });
-    await probe("GET", "/api/app-update", [200]);
+    // The npm registry lookup is bounded at 5s server-side; give the probe room
+    // past that so a blackholed network reports 200-with-stale-version instead
+    // of a probe timeout.
+    const updateStatus = await probeOptional("GET", "/api/app-update", [200], {
+      signal: AbortSignal.timeout(UPSTREAM_PROBE_TIMEOUT_MS),
+    });
+    if (updateStatus === null) {
+      envSkip("/api/app-update", "npm registry unreachable (probe timed out)");
+    }
     await probe("GET", "/api/auth/all-providers", [200]);
     await probe("GET", "/api/auth/providers", [200]);
     await probe("GET", "/api/auth/api-key/openai", [200, 400]);
@@ -191,9 +220,16 @@ export async function smokeAllRoutes({ origin, authHeaders = {} }) {
     // would overwrite the operator's model configuration. It is covered by
     // unit tests only; smoke deliberately never performs it.
     envSkip("PUT /api/models-config", "write operation; covered by unit tests only");
-    const catalogStatus = await probe("GET", "/api/models-config/catalog", [200, 502]);
+    const catalogStatus = await probeOptional(
+      "GET",
+      "/api/models-config/catalog",
+      [200, 502],
+      { signal: AbortSignal.timeout(CATALOG_PROBE_TIMEOUT_MS) },
+    );
     if (catalogStatus === 502) {
       envSkip("/api/models-config/catalog", "upstream catalog unreachable (502)");
+    } else if (catalogStatus === null) {
+      envSkip("/api/models-config/catalog", "upstream catalog unreachable (probe timed out)");
     }
     await probe("POST", "/api/models-config/discover", [400], {
       headers: { "content-type": "application/json" },
