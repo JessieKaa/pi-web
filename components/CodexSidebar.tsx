@@ -4,6 +4,7 @@ import {
   forwardRef,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -17,6 +18,7 @@ import { formatRelativeTime } from "@/lib/i18n/format";
 import { readArchivedSessionIds, writeArchivedSessionIds } from "@/lib/archived-sessions";
 import { filterProjectSessions, matchesSidebarQuery, sidebarProjectName, sidebarSessionTitle } from "@/lib/codex-sidebar-search";
 import type { ProjectPreference } from "@/lib/project-registry";
+import { discloseProjectSessions, PROJECT_SESSION_INCREMENT, PROJECT_SESSION_INITIAL_LIMIT } from "@/lib/project-session-disclosure";
 import { buildRecentProjectGroups, filterRecentProjectGroups, pruneHiddenRecentSessions, readHiddenRecentSessions, writeHiddenRecentSessions } from "@/lib/recent-sessions";
 import { dispatchSessionRowContextMenu } from "@/lib/session-row-context-menu";
 import { activeSessionRoots } from "@/lib/session-relations";
@@ -190,6 +192,11 @@ export function CodexSidebar({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [projectLimits, setProjectLimits] = useState<Record<string, number>>({});
+  const updateFilter = useCallback((value: string) => {
+    setFilter(value);
+    setProjectLimits({});
+  }, []);
   const [projectSearchOpen, setProjectSearchOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState("");
   const [quickActiveIndex, setQuickActiveIndex] = useState(0);
@@ -215,6 +222,8 @@ export function CodexSidebar({
   const [worktreeError, setWorktreeError] = useState<string | null>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<{ type: "worktree"; path: string } | null>(null);
   const [newBranch, setNewBranch] = useState("");
+  const projectElementsRef = useRef(new Map<string, HTMLDivElement>());
+  const disclosureFocusRef = useRef<{ project: string; sessionId?: string } | null>(null);
   const previousRunningRef = useRef<Set<string> | null>(null);
   const previousRawRunningRef = useRef<Set<string> | null>(null);
   const restoredRef = useRef(false);
@@ -841,12 +850,26 @@ export function CodexSidebar({
     if (projectSearchOpen) projectSearchInputRef.current?.focus();
   }, [projectSearchOpen]);
 
+  useLayoutEffect(() => {
+    const intent = disclosureFocusRef.current;
+    if (!intent) return;
+    disclosureFocusRef.current = null;
+    const project = projectElementsRef.current.get(intent.project);
+    if (!project) return;
+    const row = intent.sessionId
+      ? Array.from(project.querySelectorAll<HTMLElement>("[data-project-session-id]"))
+          .find((element) => element.dataset.projectSessionId === intent.sessionId)
+      : null;
+    const target = row?.querySelector<HTMLButtonElement>("button.codex-session-main")
+      ?? project.querySelector<HTMLButtonElement>("[data-disclosure-more]")
+      ?? project.querySelector<HTMLButtonElement>(".codex-project-row > button.codex-project-main");
+    target?.focus();
+  });
+
   const toggleProjectSearch = useCallback(() => {
-    setProjectSearchOpen((open) => {
-      if (open) setFilter("");
-      return !open;
-    });
-  }, []);
+    if (projectSearchOpen) updateFilter("");
+    setProjectSearchOpen(!projectSearchOpen);
+  }, [projectSearchOpen, updateFilter]);
 
   return (
     <div className="codex-sidebar">
@@ -903,7 +926,7 @@ export function CodexSidebar({
       {projectSearchOpen && (
         <div className="codex-sidebar-search-wrap">
           <Search size={14} aria-hidden="true" />
-          <input ref={projectSearchInputRef} value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={t("sidebar.searchProjects")} aria-label={t("sidebar.searchProjects")} />
+          <input ref={projectSearchInputRef} value={filter} onChange={(event) => updateFilter(event.target.value)} placeholder={t("sidebar.searchProjects")} aria-label={t("sidebar.searchProjects")} />
           <IconButton label={t("i18n.close")} onClick={toggleProjectSearch}>
             <X size={14} aria-hidden="true" />
           </IconButton>
@@ -1005,6 +1028,8 @@ export function CodexSidebar({
           )}
           {visibleProjects.map((project) => {
             const matchingSessions = filterProjectSessions(project, filterQuery) ?? [];
+            const limit = projectLimits[project.path] ?? PROJECT_SESSION_INITIAL_LIMIT;
+            const { visible: disclosedSessions, remaining } = discloseProjectSessions(matchingSessions, limit, selectedSessionId, activeRootIds, unreadIds);
             const open = filterQuery ? matchingSessions.length > 0 : !collapsed.has(project.path);
             const selected = selectedProject?.path === project.path;
             const runningCount = project.sessions.filter((session) => activeRootIds.has(session.id)).length;
@@ -1013,6 +1038,10 @@ export function CodexSidebar({
               <div
                 className="codex-project"
                 key={project.path}
+                ref={(element) => {
+                  if (element) projectElementsRef.current.set(project.path, element);
+                  else projectElementsRef.current.delete(project.path);
+                }}
                 role="listitem"
                 draggable={!renamingProject}
                 onDragStart={() => setDraggedProject(project.path)}
@@ -1112,7 +1141,7 @@ export function CodexSidebar({
                 {open && (
                   <div className="codex-project-sessions" role="group">
                     {matchingSessions.length === 0 && <div className="codex-project-no-sessions">{t("sidebar.noSessions")}</div>}
-                    {matchingSessions.map((session) => (
+                    {disclosedSessions.map((session) => (
                       <SessionRow
                         key={session.id}
                         session={session}
@@ -1142,6 +1171,31 @@ export function CodexSidebar({
                         }}
                       />
                     ))}
+                    {(remaining > 0 || limit > PROJECT_SESSION_INITIAL_LIMIT) && (
+                      <div className="codex-project-disclosure">
+                        {remaining > 0 && (
+                          <button type="button" data-disclosure-more aria-label={t("sidebar.showMoreSessionsLabel", { count: remaining, project: project.name ?? projectName(project.path) })} onClick={(event) => {
+                            if (event.detail === 0) {
+                              const shownIds = new Set(disclosedSessions.map((session) => session.id));
+                              const next = discloseProjectSessions(matchingSessions, limit + PROJECT_SESSION_INCREMENT, selectedSessionId, activeRootIds, unreadIds);
+                              const firstNew = next.visible.find((session) => !shownIds.has(session.id));
+                              disclosureFocusRef.current = { project: project.path, sessionId: firstNew?.id };
+                            }
+                            setProjectLimits((current) => ({ ...current, [project.path]: (current[project.path] ?? PROJECT_SESSION_INITIAL_LIMIT) + PROJECT_SESSION_INCREMENT }));
+                          }}>
+                            {t("sidebar.showMoreSessions", { count: remaining })}
+                          </button>
+                        )}
+                        {limit > PROJECT_SESSION_INITIAL_LIMIT && (
+                          <button type="button" aria-label={t("sidebar.showFewerSessionsLabel", { project: project.name ?? projectName(project.path) })} onClick={(event) => {
+                            if (event.detail === 0) disclosureFocusRef.current = { project: project.path };
+                            setProjectLimits((current) => ({ ...current, [project.path]: PROJECT_SESSION_INITIAL_LIMIT }));
+                          }}>
+                            {t("sidebar.showFewerSessions")}
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1383,7 +1437,7 @@ function SessionRow({ session, selected, running, unread, variant = "nested", pi
 
   return (
     <>
-    <div className={`codex-session-row${isRecent ? " codex-recent-session-row" : ""}`} data-selected={selected} onContextMenu={renaming ? undefined : openContextMenu}>
+    <div className={`codex-session-row${isRecent ? " codex-recent-session-row" : ""}`} data-project-session-id={isRecent ? undefined : session.id} data-selected={selected} onContextMenu={renaming ? undefined : openContextMenu}>
       {renaming ? (
       <div className="codex-session-main" title={rowTitle}>
         {running ? (

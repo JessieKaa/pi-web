@@ -203,8 +203,21 @@ test("projects section is collapsible and persists like recent", () => {
 test("project rows expand to list their sessions", () => {
   assert.match(sidebar, /const matchingSessions = filterProjectSessions\(project, filterQuery\)/);
   assert.match(sidebar, /className="codex-project-sessions"/);
-  assert.match(sidebar, /matchingSessions\.map/);
+  assert.match(sidebar, /discloseProjectSessions\(matchingSessions, limit, selectedSessionId, activeRootIds, unreadIds\)/);
+  assert.match(sidebar, /disclosedSessions\.map/);
+  assert.match(sidebar, /setProjectLimits\(\{\}\)/);
+  assert.match(sidebar, /\[project\.path\]: \(current\[project\.path\] \?\? PROJECT_SESSION_INITIAL_LIMIT\) \+ PROJECT_SESSION_INCREMENT/);
   assert.match(sidebar, /<Chevron open=\{open\} \/>/);
+});
+
+test("keyboard disclosure restores focus within the affected project after rendering", () => {
+  assert.match(sidebar, /if \(event\.detail === 0\)/);
+  assert.match(sidebar, /next\.visible\.find\(\(session\) => !shownIds\.has\(session\.id\)\)/);
+  assert.match(sidebar, /useLayoutEffect\(\(\) => \{\s*const intent = disclosureFocusRef\.current/);
+  assert.match(sidebar, /projectElementsRef\.current\.get\(intent\.project\)/);
+  assert.match(sidebar, /data-project-session-id/);
+  assert.match(sidebar, /\[data-disclosure-more\]/);
+  assert.match(sidebar, /\.codex-project-row > button\.codex-project-main/);
 });
 
 test("fresh project disclosure keeps only the current project open", () => {

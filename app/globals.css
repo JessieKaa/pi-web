@@ -1380,6 +1380,9 @@ html.dark .codex-project-unread { color: #67e8f9; }
 .codex-project-menu button.danger { color: var(--error); }
 html.dark .codex-project-menu button.danger { color: var(--error); }
 .codex-project-sessions { padding: 1px 0 3px 20px; }
+.codex-project-disclosure { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 8px; }
+.codex-project-disclosure button { color: var(--text-muted); font-size: var(--text-meta); text-align: left; }
+.codex-project-disclosure button:hover { color: var(--text); }
 .codex-session-row {
   height: 34px;
   display: flex;
