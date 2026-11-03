@@ -60,7 +60,7 @@ function hasAssistantText(items: unknown[]): boolean {
     && historyItemKey(item) !== "assistant:");
 }
 
-function appendUnindexedTail<T>(items: T[], unindexed: T[]): T[] {
+function appendUnindexedTail<T>(items: T[], unindexed: T[], page: T[] = []): T[] {
   if (unindexed.length === 0) return items;
   // Thinking-only live rows key as "assistant:" and never match the jsonl
   // answer, so they stick after every loadSession until a full remount.
@@ -68,17 +68,28 @@ function appendUnindexedTail<T>(items: T[], unindexed: T[]): T[] {
     ? unindexed.filter((item) => !isThinkingOnlyAssistant(item))
     : unindexed;
   if (tail.length === 0) return items;
-  const incomingKeys = items.map((item) => historyItemKey(item));
-  let skip = 0;
-  for (let n = Math.min(tail.length, items.length); n > 0; n--) {
-    const liveKeys = tail.slice(0, n).map((item) => historyItemKey(item));
-    const suffix = incomingKeys.slice(-n);
-    if (liveKeys.every((key, i) => key === suffix[i])) {
-      skip = n;
-      break;
-    }
+  // A live row is already represented when the freshly loaded page carries the
+  // same content. Matching only a suffix missed that whenever another unindexed
+  // row followed it (SSE-appended rows carry no entry id, e.g. an injected
+  // subagent report between disk-only assistant rows), which left the same
+  // reply rendered twice until a full reload. Consume one page occurrence per
+  // row so genuine repeats still survive; a row disk has not stored yet is kept.
+  const available = new Map<string, number>();
+  for (const item of page) {
+    const key = historyItemKey(item);
+    available.set(key, (available.get(key) ?? 0) + 1);
   }
-  return skip === tail.length ? items : [...items, ...tail.slice(skip)];
+  const kept: T[] = [];
+  for (const item of tail) {
+    const key = historyItemKey(item);
+    const remaining = available.get(key) ?? 0;
+    if (remaining > 0) {
+      available.set(key, remaining - 1);
+      continue;
+    }
+    kept.push(item);
+  }
+  return kept.length === 0 ? items : [...items, ...kept];
 }
 
 export function mergeWindowedHistory<T>(
@@ -116,7 +127,7 @@ export function mergeWindowedHistory<T>(
       entryIds = [...currentIds.slice(0, overlap), ...incomingIds];
     }
   }
-  return { items: appendUnindexedTail(items, unindexedTail), entryIds };
+  return { items: appendUnindexedTail(items, unindexedTail, incoming), entryIds };
 }
 
 function isVisibleWindowMessage(message: unknown): boolean {
