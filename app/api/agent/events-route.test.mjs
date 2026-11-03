@@ -26,3 +26,23 @@ test("SSE routes reuse one TextEncoder per stream", () => {
     assert.match(source, /controller\.enqueue\(encoder\.encode\(/);
   }
 });
+
+test("running SSE heartbeat carries a snapshot so clients can detect a dead socket", () => {  assert.match(
+    runningEventsSource,
+    /const heartbeat = setInterval\(\(\) => \{[\s\S]*?encode\(\{ type: "running", runningSessionIds: getRunningRpcSessionIds\(\) \}\)[\s\S]*?\}, 30_000\);/,
+  );
+  // Comment-only keepalives never reach client code, so they cannot distinguish
+  // a live stream from a half-open one.
+  assert.doesNotMatch(runningEventsSource, /encoder\.encode\(":\\n\\n"\)/);
+  assert.match(runningEventsSource, /req\.signal\?\.removeEventListener\("abort", cleanup\)/);
+});
+
+test("long-lived SSE responses are closable during process shutdown", () => {
+  // `server.close()` resolves only once every response has ended, so a sidebar
+  // or file-tab stream that outlives SIGTERM used to add its full graceful
+  // drain timeout to every `systemctl --user restart`.
+  assert.match(runningEventsSource, /import \{ registerShutdownStream \} from "@\/lib\/agent-event-stream"/);
+  assert.match(runningEventsSource, /const unregister = registerShutdownStream\(cleanup\)/);
+  assert.match(agentEventStreamSource, /export function registerShutdownStream\(close: \(\) => void\): \(\) => void/);
+  assert.match(agentEventStreamSource, /for \(const close of \[\.\.\.openEventStreams\]\) close\(\)/);
+});

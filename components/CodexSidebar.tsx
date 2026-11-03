@@ -64,6 +64,13 @@ const UNREAD_STORAGE_KEY = "pi-web:unread-session-ids";
 const RECENT_OPEN_STORAGE_KEY = "pi-web:recent-open";
 const PROJECTS_OPEN_STORAGE_KEY = "pi-web:projects-open";
 const PINNED_RECENT_STORAGE_KEY = "pi-web:pinned-recent-session-ids";
+// The running-events SSE is the fast path. These bound how long a dropped or
+// half-open stream can freeze the sidebar's running spinner.
+const RUNNING_EVENTS_RECONNECT_MS = 2_000;
+const RUNNING_EVENTS_RETRY_MAX_MS = 10_000;
+const RUNNING_SNAPSHOT_POLL_MS = 2_500;
+/** The route pushes a snapshot every 30s; silence past this means a dead socket. */
+const RUNNING_EVENTS_STALE_MS = 90_000;
 
 function readStringSet(key: string): Set<string> {
   if (typeof window === "undefined") return new Set();
@@ -568,14 +575,132 @@ export function CodexSidebar({
     if (first) setSelectedCwd(first.path);
   }, [initialSessionId, loading, onInitialRestoreDone, onSelectSession, projects, selectedCwd, sessions, skipInitialProjectSelection]);
 
-  useEffect(() => {
-    const events = new EventSource("/api/agent/running/events");
-    events.onmessage = (event) => {
-      const data = JSON.parse(event.data) as { runningSessionIds?: string[] };
-      setRunningIds(new Set(data.runningSessionIds ?? []));
-    };
-    return () => events.close();
+  // `runningIds` is written by the running-events SSE only. Gecko does not
+  // always reconnect an EventSource after it drops (Bugzilla 1706003) and a
+  // half-open socket never fires `error` at all, so a dead stream used to
+  // freeze the spinner on its last snapshot until a manual reload.
+  const runningStreamRef = useRef<{ healthy: boolean; lastMessageAt: number }>({
+    healthy: false,
+    lastMessageAt: 0,
+  });
+  // Bumping this restarts the EventSource, which is the only way out of a
+  // half-open socket that never fires `error`.
+  const [runningStreamGeneration, setRunningStreamGeneration] = useState(0);
+
+  const applyRunningSnapshot = useCallback((ids: Iterable<string>) => {
+    const next = new Set(ids);
+    setRunningIds((current) => (
+      current.size === next.size && [...next].every((id) => current.has(id)) ? current : next
+    ));
   }, []);
+
+  const syncRunningSnapshot = useCallback(async () => {
+    try {
+      const response = await fetch("/api/agent/running", { cache: "no-store" });
+      if (!response.ok) return;
+      const data = await response.json() as { runningSessionIds?: string[] };
+      if (Array.isArray(data.runningSessionIds)) applyRunningSnapshot(data.runningSessionIds);
+    } catch {
+      // Best-effort fallback: the next poll tick retries.
+    }
+  }, [applyRunningSnapshot]);
+
+  const runningStreamIsLive = useCallback(() => {
+    const stream = runningStreamRef.current;
+    return stream.healthy && Date.now() - stream.lastMessageAt < RUNNING_EVENTS_STALE_MS;
+  }, []);
+
+  useEffect(() => {
+    let source: EventSource | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryAttempt = 0;
+    let disposed = false;
+
+    const connect = () => {
+      if (disposed) return;
+      const events = new EventSource("/api/agent/running/events");
+      source = events;
+      events.onopen = () => {
+        retryAttempt = 0;
+        runningStreamRef.current = { healthy: true, lastMessageAt: Date.now() };
+      };
+      events.onmessage = (event) => {
+        runningStreamRef.current = { healthy: true, lastMessageAt: Date.now() };
+        try {
+          const data = JSON.parse(event.data) as { runningSessionIds?: string[] };
+          if (Array.isArray(data.runningSessionIds)) applyRunningSnapshot(data.runningSessionIds);
+        } catch {
+          // Ignore a malformed frame; the next snapshot corrects the state.
+        }
+      };
+      // Reconnect ourselves instead of trusting the browser: on failure take an
+      // authoritative snapshot so the gap cannot leave a stale spinner behind.
+      events.onerror = () => {
+        if (disposed) return;
+        runningStreamRef.current = { healthy: false, lastMessageAt: 0 };
+        events.close();
+        if (source === events) source = null;
+        void syncRunningSnapshot();
+        if (retryTimer) clearTimeout(retryTimer);
+        retryAttempt += 1;
+        const delay = Math.min(RUNNING_EVENTS_RECONNECT_MS * retryAttempt, RUNNING_EVENTS_RETRY_MAX_MS);
+        retryTimer = setTimeout(connect, delay);
+      };
+    };
+
+    connect();
+    return () => {
+      disposed = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      source?.close();
+    };
+  }, [applyRunningSnapshot, runningStreamGeneration, syncRunningSnapshot]);
+
+  useEffect(() => {
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+    // The stream outranks polling while it is alive; a snapshot fetched now
+    // would only race it with an equally old answer.
+    const syncIfStreamDown = () => {
+      const stream = runningStreamRef.current;
+      const silent = stream.healthy && Date.now() - stream.lastMessageAt >= RUNNING_EVENTS_STALE_MS;
+      if (runningStreamIsLive()) return;
+      void syncRunningSnapshot();
+      // A stream that stopped delivering is a zombie: replace it so the fast
+      // path comes back instead of polling forever.
+      if (silent) setRunningStreamGeneration((generation) => generation + 1);
+    };
+    const startPolling = () => {
+      if (pollTimer !== null) return;
+      pollTimer = setInterval(syncIfStreamDown, RUNNING_SNAPSHOT_POLL_MS);
+    };
+    const stopPolling = () => {
+      if (pollTimer === null) return;
+      clearInterval(pollTimer);
+      pollTimer = null;
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        syncIfStreamDown();
+        startPolling();
+      } else {
+        stopPolling();
+      }
+    };
+    // A background tab can come back with a half-open socket and no error event.
+    const onResume = () => syncIfStreamDown();
+
+    if (document.visibilityState === "visible") startPolling();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("online", onResume);
+    window.addEventListener("pageshow", onResume);
+    return () => {
+      stopPolling();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("online", onResume);
+      window.removeEventListener("pageshow", onResume);
+    };
+  }, [runningStreamIsLive, syncRunningSnapshot]);
 
   useEffect(() => {
     const previous = previousRunningRef.current;

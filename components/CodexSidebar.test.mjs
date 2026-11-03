@@ -120,6 +120,20 @@ test("running projects expose a Codex-style activity spinner", () => {
   assert.match(sidebar, /role="status"/);
 });
 
+test("running stream survives a dropped EventSource instead of freezing the spinner", () => {
+  // Gecko does not reliably reconnect an EventSource (Bugzilla 1706003), so the
+  // sidebar must reconnect itself and reconcile against the snapshot route.
+  assert.match(sidebar, /events\.onerror = \(\) => \{[\s\S]*?void syncRunningSnapshot\(\)[\s\S]*?retryTimer = setTimeout\(connect, delay\)/);
+  assert.match(sidebar, /const syncRunningSnapshot = useCallback\(async \(\) => \{[\s\S]*?fetch\("\/api\/agent\/running", \{ cache: "no-store" \}\)/);
+  assert.match(sidebar, /runningStreamIsLive[\s\S]*?Date\.now\(\) - stream\.lastMessageAt < RUNNING_EVENTS_STALE_MS/);
+  // Polling is the fallback only: never race a live stream with an older snapshot.
+  assert.match(sidebar, /const syncIfStreamDown = \(\) => \{[\s\S]*?if \(runningStreamIsLive\(\)\) return;[\s\S]*?void syncRunningSnapshot\(\)/);
+  assert.match(sidebar, /setInterval\(syncIfStreamDown, RUNNING_SNAPSHOT_POLL_MS\)/);
+  assert.match(sidebar, /document\.visibilityState === "visible"[\s\S]*?\} else \{[\s\S]*?stopPolling\(\)/);
+  assert.match(sidebar, /window\.addEventListener\("pageshow", onResume\)/);
+  assert.match(sidebar, /window\.addEventListener\("online", onResume\)/);
+});
+
 test("preserves desktop session context menus and styled dirty-worktree confirmation", () => {
   assert.match(sidebar, /dispatchSessionRowContextMenu\(\{/);
   assert.match(sidebar, /setPendingConfirmation\(\{ type: "worktree", path \}\)/);
