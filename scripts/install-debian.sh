@@ -420,9 +420,15 @@ write_unit() {
     printf 'Environment=NITRO_HOST=%s\n' "$HOST"
     printf 'Environment=NITRO_PORT=%s\n' "$PORT"
     printf 'Environment=PATH=%s\n' "$service_path"
+    # srvx (the Nitro node server) drains for 5s by default. Open SSE responses
+    # are closed on SIGTERM, so a short drain is enough and keeps restarts snappy.
+    printf 'Environment=SERVER_SHUTDOWN_TIMEOUT=2\n'
     [[ -n "${PI_WEB_PASSWORD:-}" ]] && printf 'Environment=PI_WEB_PASSWORD=%s\n' "$PI_WEB_PASSWORD"
     printf 'Restart=on-failure\n'
-    printf 'RestartSec=3\n\n'
+    printf 'RestartSec=3\n'
+    # Default is 90s: a stuck child (MCP server, in-flight provider socket) used
+    # to make every restart feel broken before systemd gave up and SIGKILLed.
+    printf 'TimeoutStopSec=15\n\n'
     printf '[Install]\n'
     printf 'WantedBy=default.target\n'
   } > "$tmp"

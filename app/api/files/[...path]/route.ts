@@ -18,6 +18,7 @@ import {
   getImageMime,
 } from "@/lib/file-types";
 import { resolveDirentIsDirectory } from "@/lib/file-dirent";
+import { registerShutdownStream } from "@/lib/agent-event-stream";
 import { isApiRequestAllowed } from "@/lib/request-security";
 import {
   inspectUploadTargets,
@@ -553,6 +554,7 @@ export async function GET(
         return Response.json({ error: "Not a file" }, { status: 400 });
       }
       let watcher: fs.FSWatcher | null = null;
+      let unregisterWatchStream: (() => void) | null = null;
       let lastMtimeMs = stat?.mtimeMs ?? 0;
       let lastCtimeMs = stat?.ctimeMs ?? 0;
       let lastIno = stat?.ino ?? 0;
@@ -560,6 +562,13 @@ export async function GET(
       let lastExists = stat !== undefined;
       const stream = new ReadableStream({
         start(controller) {
+          // An open file tab keeps this response (and its fs.watch handle) alive;
+          // shutdown must be able to end it, or `server.close()` never resolves.
+          unregisterWatchStream = registerShutdownStream(() => {
+            try { watcher?.close(); } catch { /* ignore */ }
+            watcher = null;
+            try { controller.close(); } catch { /* ignore */ }
+          });
           const send = (eventName: string, data: Record<string, unknown>) => {
             const payload = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
             try {
@@ -612,6 +621,8 @@ export async function GET(
           }
         },
         cancel() {
+          unregisterWatchStream?.();
+          unregisterWatchStream = null;
           try { watcher?.close(); } catch { /* ignore */ }
         },
       });

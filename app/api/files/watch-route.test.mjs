@@ -29,3 +29,11 @@ test("connected is emitted only after the watcher exists", () => {
   assert.ok(watcher >= 0, "watcher creation missing");
   assert.ok(connected > watcher, "connected emitted before watcher creation");
 });
+
+test("the watch stream is closable during process shutdown", () => {
+  // An open file tab holds this response open; without shutdown registration
+  // `server.close()` waits for the client instead of the process exiting.
+  assert.match(source, /import \{ registerShutdownStream \} from "@\/lib\/agent-event-stream"/);
+  assert.match(watchBlock, /unregisterWatchStream = registerShutdownStream\(\(\) => \{[\s\S]*?watcher\?\.close\(\)[\s\S]*?controller\.close\(\)/);
+  assert.match(watchBlock, /cancel\(\) \{\s*unregisterWatchStream\?\.\(\)/);
+});

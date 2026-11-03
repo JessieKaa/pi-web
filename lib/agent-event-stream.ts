@@ -23,9 +23,19 @@ export interface AgentEventStreamOptions {
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const openEventStreams = new Set<() => void>();
 
+/**
+ * Register a long-lived response so process shutdown can end it. An open SSE
+ * response keeps `server.close()` pending, which is why a service restart used
+ * to burn the full graceful-shutdown timeout before the process could exit.
+ */
+export function registerShutdownStream(close: () => void): () => void {
+  openEventStreams.add(close);
+  return () => { openEventStreams.delete(close); };
+}
+
 /** Drop live SSE responses during process shutdown so a restart does not leave them hanging. */
 export function closeAllAgentEventStreams(): void {
-  for (const close of openEventStreams) close();
+  for (const close of [...openEventStreams]) close();
   openEventStreams.clear();
 }
 
@@ -58,10 +68,12 @@ export function createAgentEventStream(
       let leasedSession: AgentEventStreamSession | undefined;
 
       let closeStream: (() => void) | null = null;
+      let unregisterStream: (() => void) | null = null;
       const cleanup = (closeController: boolean) => {
         if (closed) return;
         closed = true;
-        if (closeStream) openEventStreams.delete(closeStream);
+        unregisterStream?.();
+        unregisterStream = null;
         if (heartbeat !== null) clearInterval(heartbeat);
         unsubscribe?.();
         unsubscribe = null;
@@ -72,7 +84,7 @@ export function createAgentEventStream(
       };
       cancelStream = cleanup;
       closeStream = () => cleanup(true);
-      openEventStreams.add(closeStream);
+      unregisterStream = registerShutdownStream(closeStream);
 
       const enqueueText = (text: string) => {
         if (closed) return;

@@ -128,6 +128,8 @@ const IDLE_RESET_EVENT_TYPES = new Set([
 ]);
 
 const DEFAULT_SESSION_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+/** Grace period for flushing running turns once SIGTERM arrives. */
+const SHUTDOWN_EXIT_GRACE_MS = 3_000;
 
 export function resolveSessionIdleTimeoutMs(
   rawValue: string | undefined = process.env.PI_WEB_IDLE_TIMEOUT_MS,
@@ -1799,7 +1801,14 @@ function getRegistry(): Map<string, AgentSessionWrapper> {
     const shutdown = () => {
       closeAllAgentEventStreams();
       const sessions = Array.from(globalThis.__piSessions?.values() ?? []);
-      void Promise.allSettled(sessions.map((session) => session.shutdown()));
+      const settled = Promise.allSettled(sessions.map((session) => session.shutdown()));
+      // Bounded: a live turn's provider socket, an extension's timer, or an MCP
+      // child process keeps the event loop alive long after the HTTP server is
+      // closed, and systemd then waits its whole TimeoutStopSec (90s) before
+      // SIGKILL. Flush what we can, then leave deterministically.
+      const forceExit = setTimeout(() => process.exit(0), SHUTDOWN_EXIT_GRACE_MS);
+      forceExit.unref();
+      void settled.finally(() => process.exit(0));
     };
     // Node cannot await work from an exit handler; direct destruction starts
     // extension cleanup synchronously as a final best effort.
