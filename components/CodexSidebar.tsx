@@ -12,10 +12,11 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArrowDown, ArrowUp, ChevronRight, Ellipsis, Folder, FolderPlus, ListMinus, LoaderCircle, MessageSquare, PanelLeft, Pencil, Pin, PinOff, Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
+import { Archive, ArrowDown, ArrowUp, ChevronRight, Ellipsis, Folder, FolderPlus, ListMinus, LoaderCircle, MessageSquare, PanelLeft, Pencil, Pin, PinOff, Plus, RefreshCw, Search, Star, StarOff, Trash2, X } from "lucide-react";
 import { useI18n } from "@/hooks/useI18n";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import { readArchivedSessionIds, writeArchivedSessionIds } from "@/lib/archived-sessions";
+import { readStarredSessionIds, writeStarredSessionIds } from "@/lib/starred-sessions";
 import { filterProjectSessions, matchesSidebarQuery, sidebarProjectName, sidebarSessionTitle } from "@/lib/codex-sidebar-search";
 import type { ProjectPreference } from "@/lib/project-registry";
 import { discloseProjectSessions, PROJECT_SESSION_INCREMENT, PROJECT_SESSION_INITIAL_LIMIT } from "@/lib/project-session-disclosure";
@@ -65,6 +66,7 @@ const PROJECT_DISCLOSURE_INITIALIZED_KEY = "pi-web:project-disclosure-initialize
 const UNREAD_STORAGE_KEY = "pi-web:unread-session-ids";
 const RECENT_OPEN_STORAGE_KEY = "pi-web:recent-open";
 const PROJECTS_OPEN_STORAGE_KEY = "pi-web:projects-open";
+const STARRED_OPEN_STORAGE_KEY = "pi-web:starred-open";
 const PINNED_RECENT_STORAGE_KEY = "pi-web:pinned-recent-session-ids";
 // The running-events SSE is the fast path. These bound how long a dropped or
 // half-open stream can freeze the sidebar's running spinner.
@@ -120,6 +122,10 @@ function readRecentOpen(): boolean {
 
 function readProjectsOpen(): boolean {
   return readSectionOpen(PROJECTS_OPEN_STORAGE_KEY);
+}
+
+function readStarredOpen(): boolean {
+  return readSectionOpen(STARRED_OPEN_STORAGE_KEY);
 }
 
 function projectName(path: string): string {
@@ -207,6 +213,7 @@ export function CodexSidebar({
   const [runningIds, setRunningIds] = useState<Set<string>>(new Set());
   const [unreadIds, setUnreadIds] = useState<Set<string>>(() => readStringSet(UNREAD_STORAGE_KEY));
   const [archivedIds, setArchivedIds] = useState<Set<string>>(() => readArchivedSessionIds());
+  const [starredIds, setStarredIds] = useState<Set<string>>(() => readStarredSessionIds());
   const [pinnedRecentIds, setPinnedRecentIds] = useState<Set<string>>(() => readStringSet(PINNED_RECENT_STORAGE_KEY));
   const [hiddenRecentAt, setHiddenRecentAt] = useState(readHiddenRecentSessions);
   const [menuProject, setMenuProject] = useState<{ path: string; left: number; top: number } | null>(null);
@@ -218,6 +225,7 @@ export function CodexSidebar({
   const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [recentOpen, setRecentOpen] = useState(readRecentOpen);
   const [projectsOpen, setProjectsOpen] = useState(readProjectsOpen);
+  const [starredOpen, setStarredOpen] = useState(readStarredOpen);
   const [worktreeBusy, setWorktreeBusy] = useState(false);
   const [worktreeError, setWorktreeError] = useState<string | null>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<{ type: "worktree"; path: string } | null>(null);
@@ -310,6 +318,14 @@ export function CodexSidebar({
   }, [projectsOpen]);
   useEffect(() => { writeArchivedSessionIds(archivedIds); }, [archivedIds]);
   useEffect(() => { setArchivedIds(readArchivedSessionIds()); }, [refreshKey]);
+  useEffect(() => { writeStarredSessionIds(starredIds); }, [starredIds]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(STARRED_OPEN_STORAGE_KEY, starredOpen ? "1" : "0");
+    } catch {
+      // Browser storage is best-effort.
+    }
+  }, [starredOpen]);
 
   const subagentsByRoot = useMemo(() => {
     const grouped = new Map<string, SessionInfo[]>();
@@ -388,6 +404,15 @@ export function CodexSidebar({
   const recentProjectGroups = useMemo(
     () => filterRecentProjectGroups(buildRecentProjectGroups(visibleSessions, activeProjects, archivedIds, pinnedRecentIds, 8, hiddenRecentAt), filterQuery),
     [activeProjects, archivedIds, filterQuery, hiddenRecentAt, pinnedRecentIds, visibleSessions],
+  );
+  // Archived sessions drop out of visibleSessions, so their star id survives
+  // but the row stays hidden until the session is restored.
+  const starredSessions = useMemo(
+    () => visibleSessions
+      .filter((session) => starredIds.has(session.id))
+      .filter((session) => !filterQuery || matchesSidebarQuery([sessionTitle(session), session.firstMessage], filterQuery))
+      .sort((a, b) => b.modified.localeCompare(a.modified)),
+    [filterQuery, starredIds, visibleSessions],
   );
   const quickSearch = quickQuery.trim().toLowerCase();
   const quickProjectResults = useMemo(() => activeProjects
@@ -499,6 +524,15 @@ export function CodexSidebar({
     setSelectedCwd(session.cwd);
     onSelectSession(session);
   }, [onSelectSession]);
+
+  const toggleStarred = useCallback((sessionId: string) => {
+    setStarredIds((current) => {
+      const next = new Set(current);
+      if (next.has(sessionId)) next.delete(sessionId);
+      else next.add(sessionId);
+      return next;
+    });
+  }, []);
 
   const closeQuickSwitcher = useCallback(() => {
     quickDialogRef.current?.close();
@@ -964,6 +998,8 @@ export function CodexSidebar({
                   unread={unreadIds.has(session.id)}
                   variant="recent"
                   pinned={pinnedRecentIds.has(session.id)}
+                  starred={starredIds.has(session.id)}
+                  onToggleStar={() => toggleStarred(session.id)}
                   onTogglePinned={() => setPinnedRecentIds((current) => {
                     const next = new Set(current);
                     next.has(session.id) ? next.delete(session.id) : next.add(session.id);
@@ -989,6 +1025,7 @@ export function CodexSidebar({
                       return next;
                     });
                     setPinnedRecentIds((current) => { const next = new Set(current); next.delete(session.id); return next; });
+                    setStarredIds((current) => { const next = new Set(current); next.delete(session.id); return next; });
                     onSessionDeleted?.(session.id);
                     void loadData(false);
                   }}
@@ -1148,6 +1185,8 @@ export function CodexSidebar({
                         selected={session.id === selectedSessionId}
                         running={activeRootIds.has(session.id)}
                         unread={unreadIds.has(session.id)}
+                        starred={starredIds.has(session.id)}
+                        onToggleStar={() => toggleStarred(session.id)}
                         onSelect={() => selectSession(session)}
                         onChanged={() => void loadData(false)}
                         onDeleted={() => {
@@ -1157,6 +1196,7 @@ export function CodexSidebar({
                             next.delete(session.id);
                             return next;
                           });
+                          setStarredIds((current) => { const next = new Set(current); next.delete(session.id); return next; });
                           onSessionDeleted?.(session.id);
                           void loadData(false);
                         }}
@@ -1201,6 +1241,60 @@ export function CodexSidebar({
               </div>
             );
           })}
+        </div>
+        )}
+      </section>
+
+      <section className="codex-sidebar-section codex-sidebar-starred">
+        <button type="button" className="codex-sidebar-section-heading" onClick={() => setStarredOpen((open) => !open)} aria-expanded={starredOpen}>
+          <Chevron open={starredOpen} />
+          <Star size={14} strokeWidth={2} aria-hidden="true" />
+          <span>{t("sidebar.starred")}</span>
+        </button>
+        {starredOpen && (
+        <div role="list">
+          {loading && (
+            <div className="codex-sidebar-skeleton" aria-busy="true" aria-label={t("sidebar.loading")}>
+              <i /><i /><i />
+            </div>
+          )}
+          {!loading && starredSessions.length === 0 && (
+            <div className="codex-sidebar-empty">{filterQuery ? t("sidebar.noMatches") : t("sidebar.noStarredSessions")}</div>
+          )}
+          {starredSessions.map((session) => (
+            <SessionRow
+              key={session.id}
+              session={session}
+              selected={session.id === selectedSessionId}
+              running={activeRootIds.has(session.id)}
+              unread={unreadIds.has(session.id)}
+              starred
+              onToggleStar={() => toggleStarred(session.id)}
+              onSelect={() => selectSession(session)}
+              onChanged={() => void loadData(false)}
+              onDeleted={() => {
+                setStarredIds((current) => { const next = new Set(current); next.delete(session.id); return next; });
+                setPinnedRecentIds((current) => { const next = new Set(current); next.delete(session.id); return next; });
+                setHiddenRecentAt((current) => {
+                  if (!current.has(session.id)) return current;
+                  const next = new Map(current);
+                  next.delete(session.id);
+                  return next;
+                });
+                onSessionDeleted?.(session.id);
+                void loadData(false);
+              }}
+              onArchive={() => {
+                setArchivedIds((current) => new Set(current).add(session.id));
+                setUnreadIds((current) => {
+                  if (!current.has(session.id)) return current;
+                  const next = new Set(current);
+                  next.delete(session.id);
+                  return next;
+                });
+              }}
+            />
+          ))}
         </div>
         )}
       </section>
@@ -1339,14 +1433,16 @@ export function CodexSidebar({
   );
 }
 
-function SessionRow({ session, selected, running, unread, variant = "nested", pinned, onTogglePinned, onRemoveFromRecent, relativeTime, onSelect, onChanged, onDeleted, onArchive }: {
+function SessionRow({ session, selected, running, unread, variant = "nested", pinned, starred, onTogglePinned, onToggleStar, onRemoveFromRecent, relativeTime, onSelect, onChanged, onDeleted, onArchive }: {
   session: SessionInfo;
   selected: boolean;
   running: boolean;
   unread: boolean;
   variant?: "nested" | "recent";
   pinned?: boolean;
+  starred?: boolean;
   onTogglePinned?: () => void;
+  onToggleStar?: () => void;
   onRemoveFromRecent?: () => void;
   relativeTime?: string;
   onSelect: () => void;
@@ -1430,7 +1526,7 @@ function SessionRow({ session, selected, running, unread, variant = "nested", pi
     if (!handled) {
       setMenuPos({
         left: Math.max(8, Math.min(window.innerWidth - 180, event.clientX)),
-        top: Math.max(8, Math.min(window.innerHeight - (isRecent ? 164 : 110), event.clientY)),
+        top: Math.max(8, Math.min(window.innerHeight - (isRecent ? 192 : 138), event.clientY)),
       });
     }
   };
@@ -1490,7 +1586,7 @@ function SessionRow({ session, selected, running, unread, variant = "nested", pi
             const rect = event.currentTarget.getBoundingClientRect();
             setMenuPos((current) => current ? null : {
               left: Math.max(8, Math.min(window.innerWidth - 180, rect.right - 172)),
-              top: Math.max(8, Math.min(window.innerHeight - (isRecent ? 164 : 110), rect.bottom + 2)),
+              top: Math.max(8, Math.min(window.innerHeight - (isRecent ? 192 : 138), rect.bottom + 2)),
             });
           }}>
             <Ellipsis size={14} aria-hidden="true" />
@@ -1499,6 +1595,9 @@ function SessionRow({ session, selected, running, unread, variant = "nested", pi
             <div ref={menuRef} className="codex-project-menu codex-project-menu-portal" role="menu" style={{ left: menuPos.left, top: menuPos.top }}>
               {isRecent && !session.transient && !pinned && onTogglePinned && (
                 <button type="button" role="menuitem" onClick={() => { setMenuPos(null); onTogglePinned(); }}><Pin size={14} aria-hidden="true" />{t("sidebar.pin")}</button>
+              )}
+              {!session.transient && onToggleStar && (
+                <button type="button" role="menuitem" onClick={() => { setMenuPos(null); onToggleStar(); }}>{starred ? <StarOff size={14} aria-hidden="true" /> : <Star size={14} aria-hidden="true" />}{starred ? t("sidebar.unstar") : t("sidebar.star")}</button>
               )}
               {!session.transient && <button type="button" role="menuitem" onClick={() => { setValue(title); setRenaming(true); setMenuPos(null); }}><Pencil size={14} aria-hidden="true" />{t("sidebar.rename")}</button>}
               {isRecent && onRemoveFromRecent && (

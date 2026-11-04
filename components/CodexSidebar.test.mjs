@@ -142,6 +142,23 @@ test("preserves desktop session context menus and styled dirty-worktree confirma
   assert.doesNotMatch(sidebar, /window\.confirm/);
 });
 
+test("starred sessions live in a flat section below projects and persist locally", () => {
+  assert.match(sidebar, /readStarredSessionIds\(\)/);
+  assert.match(sidebar, /writeStarredSessionIds\(starredIds\)/);
+  assert.match(sidebar, /const \[starredIds, setStarredIds\] = useState<Set<string>>/);
+  assert.match(sidebar, /className="codex-sidebar-section codex-sidebar-starred"/);
+  assert.match(sidebar, /const starredSessions = useMemo/);
+  assert.match(sidebar, /starredSessions\.map\(\(session\) => \(/);
+  assert.match(sidebar, /starred=\{starredIds\.has\(session\.id\)\}/);
+  assert.match(sidebar, /onToggleStar=\{\(\) => toggleStarred\(session\.id\)\}/);
+  assert.match(sidebar, /sidebar\.starred/);
+  assert.match(sidebar, /sidebar\.star/);
+  assert.match(sidebar, /sidebar\.unstar/);
+  assert.match(sidebar, /pi-web:starred-open/);
+  assert.match(sidebar, /localStorage\.setItem\(STARRED_OPEN_STORAGE_KEY, starredOpen \? "1" : "0"\)/);
+  assert.match(sidebar, /archivedIds\.has\(session\.id\)/);
+});
+
 test("session overflow menu portals, dismisses, and archives locally", () => {
   assert.match(sidebar, /readArchivedSessionIds\(\)/);
   assert.match(sidebar, /archivedIds\.has\(session\.id\) \|\| seen\.has\(session\.id\)/);
@@ -171,7 +188,7 @@ test("recent and projects share one navigation scroll surface", () => {
   assert.ok(navigationIndex >= 0, "missing sidebar navigation scroll owner");
   assert.ok(navigationIndex < recentIndex, "navigation should wrap recent");
   assert.ok(recentIndex < projectIndex, "recent should render before projects");
-  assert.match(sidebar, /className="codex-sidebar-navigation"[\s\S]*?className="codex-sidebar-project-list"[\s\S]*?<\/section>\s*<\/div>\s*\{selectedProject/);
+  assert.match(sidebar, /className="codex-sidebar-navigation"[\s\S]*?className="codex-sidebar-project-list"[\s\S]*?<\/section>\s*<section className="codex-sidebar-section codex-sidebar-starred">[\s\S]*?<\/section>\s*<\/div>\s*\{selectedProject/);
 
   assert.match(styles, /\.codex-sidebar-navigation \{[\s\S]*?min-height: 0;[\s\S]*?flex: 1 1 auto;[\s\S]*?overflow-y: auto;/);
   assert.doesNotMatch(styles, /\.codex-sidebar-recent \{[^}]*max-height:/);
