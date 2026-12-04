@@ -36,17 +36,59 @@ export interface WorktreeInfo {
 
 declare global {
   var __piProjectCache: Map<string, { info: ProjectInfo; expiresAt: number }> | undefined;
+  var __piProjectPending: Map<string, Promise<ProjectInfo>> | undefined;
+  var __piGitSlots: { active: number; peak: number; waiters: Array<() => void> } | undefined;
 }
 
 const PROJECT_CACHE_TTL_MS = 60_000;
+/**
+ * A cwd that is already gone stays gone in practically every case (deleted
+ * worktree, removed checkout), so the negative answer is cached far longer.
+ * Re-resolving those on every catalogue refresh was the bulk of the cold cost:
+ * a few hundred historical cwds each cost one `existsSync` instead of a fork.
+ */
+const MISSING_CWD_TTL_MS = 10 * 60_000;
+/**
+ * Bulk catalogue resolution runs one `git` per unique cwd. A profile with
+ * hundreds of project directories turned that into a fork storm, so the fan-out
+ * is throttled; single interactive calls (worktree add/remove) are unaffected
+ * because they never queue behind a batch.
+ */
+const MAX_CONCURRENT_GIT = 16;
 
 function getProjectCache(): Map<string, { info: ProjectInfo; expiresAt: number }> {
   if (!globalThis.__piProjectCache) globalThis.__piProjectCache = new Map();
   return globalThis.__piProjectCache;
 }
 
+function getPendingResolutions(): Map<string, Promise<ProjectInfo>> {
+  if (!globalThis.__piProjectPending) globalThis.__piProjectPending = new Map();
+  return globalThis.__piProjectPending;
+}
+
+function getGitSlots(): { active: number; peak: number; waiters: Array<() => void> } {
+  if (!globalThis.__piGitSlots) globalThis.__piGitSlots = { active: 0, peak: 0, waiters: [] };
+  return globalThis.__piGitSlots;
+}
+
+async function withGitSlot<T>(fn: () => Promise<T>): Promise<T> {
+  const slots = getGitSlots();
+  while (slots.active >= MAX_CONCURRENT_GIT) {
+    await new Promise<void>((resolve) => slots.waiters.push(resolve));
+  }
+  slots.active += 1;
+  slots.peak = Math.max(slots.peak, slots.active);
+  try {
+    return await fn();
+  } finally {
+    slots.active -= 1;
+    slots.waiters.shift()?.();
+  }
+}
+
 export function invalidateProjectCache(): void {
   globalThis.__piProjectCache?.clear();
+  globalThis.__piProjectPending?.clear();
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
@@ -82,23 +124,59 @@ function inferRemovedWorktree(cwd: string): ProjectInfo | null {
   return { projectRoot: realPathOrSelf(repoRoot), branch: basename(cwd), isWorktree: true, isTopLevel: true };
 }
 
+/**
+ * Whether `cwd` itself holds a `.git` entry, i.e. whether it is a checkout top
+ * level that only git can describe (branch, linked-worktree flags, symlinks).
+ *
+ * Asking the filesystem is ~100x cheaper than forking git, and it settles the
+ * two cases `resolveProject` never needs git for: a directory outside any
+ * repository, and a subdirectory of one. Subdirectories deliberately keep their
+ * own project identity (`projectRoot === cwd`, `isTopLevel === false`), and the
+ * branch is only ever read for a worktree top level, so a filesystem answer is
+ * enough.
+ */
+function isGitCheckoutTopLevel(cwd: string): boolean {
+  return existsSync(join(cwd, ".git"));
+}
+
 export async function resolveProject(cwd: string): Promise<ProjectInfo> {
-  const cache = getProjectCache();
-  const cached = cache.get(cwd);
+  const cached = getProjectCache().get(cwd);
   if (cached && cached.expiresAt > Date.now()) return cached.info;
 
+  // One catalogue refresh resolves every cwd at once, and several refreshes can
+  // overlap. Share the in-flight lookup so a burst costs one `git` per cwd.
+  const pending = getPendingResolutions().get(cwd);
+  if (pending) return pending;
+
+  const promise = resolveProjectUncached(cwd).finally(() => {
+    if (getPendingResolutions().get(cwd) === promise) getPendingResolutions().delete(cwd);
+  });
+  getPendingResolutions().set(cwd, promise);
+  return promise;
+}
+
+async function resolveProjectUncached(cwd: string): Promise<ProjectInfo> {
+  const cache = getProjectCache();
   let info: ProjectInfo;
   try {
     if (!existsSync(cwd)) {
       info = inferRemovedWorktree(cwd) ?? { projectRoot: cwd, branch: null, isWorktree: false, isTopLevel: false };
+      cache.set(cwd, { info, expiresAt: Date.now() + MISSING_CWD_TTL_MS });
+      return info;
+    }
+    if (!isGitCheckoutTopLevel(cwd)) {
+      // Not a repository, or a subdirectory of one: git would only report "this
+      // is not a checkout top level" with no branch, which is exactly what the
+      // callers already derive from these defaults.
+      info = { projectRoot: cwd, branch: null, isWorktree: false, isTopLevel: false };
       cache.set(cwd, { info, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
       return info;
     }
-    const out = await git(cwd, [
+    const out = await withGitSlot(() => git(cwd, [
       "rev-parse", "--path-format=absolute",
       "--git-common-dir", "--git-dir", "--show-toplevel",
       "--abbrev-ref", "HEAD",
-    ]);
+    ]));
     const [commonDirRaw, gitDirRaw, toplevelRaw, ref] = out.split("\n").map((l) => l.trim());
     // Only the first three lines are paths — `ref` is a branch name and must
     // keep its forward slashes (`feature/foo`).
