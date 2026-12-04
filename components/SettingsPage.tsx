@@ -32,6 +32,7 @@ import type { ThemePreference } from "@/hooks/useTheme";
 import type { Locale, LocalePlugin } from "@/lib/i18n/types";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import { readArchivedSessionIds, writeArchivedSessionIds } from "@/lib/archived-sessions";
+import { fetchJsonCached, tryFetchJsonCached } from "@/lib/api-cache";
 import { sidebarSessionTitle } from "@/lib/codex-sidebar-search";
 import type { ProjectPreference } from "@/lib/project-registry";
 import type { SessionInfo } from "@/lib/types";
@@ -413,17 +414,14 @@ export function SettingsPage({
     setProjectsLoading(true);
     if (clearError) setProjectsError(null);
     try {
-      const [projectsResponse, sessionsResponse] = await Promise.all([
-        fetch("/api/projects", { cache: "no-store" }),
-        fetch("/api/sessions", { cache: "no-store" }),
+      const [projectData, sessionData] = await Promise.all([
+        fetchJsonCached<{ projects: ProjectPreference[] }>("/api/projects"),
+        tryFetchJsonCached<{ sessions: SessionInfo[] }>("/api/sessions"),
       ]);
-      if (!projectsResponse.ok) throw new Error(`HTTP ${projectsResponse.status}`);
-      const projectData = await projectsResponse.json() as { projects: ProjectPreference[] };
       setProjects(projectData.projects);
-      if (sessionsResponse.ok) {
-        const sessionData = await sessionsResponse.json() as { sessions: SessionInfo[] };
-        setSessions(sessionData.sessions);
-      }
+      // The archived list is a client-side join, so a failed session read still
+      // renders archived projects instead of blanking the page.
+      if (sessionData) setSessions(sessionData.sessions);
       setArchivedSessionIds(readArchivedSessionIds());
     } catch (cause) {
       setProjectsError(cause instanceof Error ? cause.message : String(cause));

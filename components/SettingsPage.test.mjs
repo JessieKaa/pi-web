@@ -87,8 +87,10 @@ test("active Skills or Plugins controller consumes back before Settings closes",
 });
 
 test("settings lists archived projects and restores them through the project registry", () => {
-  assert.match(settings, /fetch\("\/api\/projects", \{ cache: "no-store" \}\)/);
-  assert.match(settings, /fetch\("\/api\/sessions", \{ cache: "no-store" \}\)/);
+  // Both lists are read through the revalidating client cache, so an unchanged
+  // catalogue comes back as a bodyless 304 instead of megabytes of JSON.
+  assert.match(settings, /fetchJsonCached<\{ projects: ProjectPreference\[\] \}?>\("\/api\/projects"\)/);
+  assert.match(settings, /tryFetchJsonCached<\{ sessions: SessionInfo\[\] \}?>\("\/api\/sessions"\)/);
   assert.match(settings, /project\.archived && !project\.removed/);
   assert.match(settings, /archivedSessionIds\.has\(session\.id\)/);
   assert.match(settings, /method: "PATCH"/);

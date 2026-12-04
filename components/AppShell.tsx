@@ -27,6 +27,7 @@ import { Network,
 import { useGlobalKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { CodexSidebar } from "./CodexSidebar";
 import { sidebarSessionTitle } from "@/lib/codex-sidebar-search";
+import { tryFetchJsonCached } from "@/lib/api-cache";
 import { hasActiveDescendant, useSubagentTree } from "@/hooks/useSubagentTree";
 import { SessionBreadcrumb, SubagentComposer, SubagentTree, buildBreadcrumbItems, countSubagentNodes, findSubagentNode } from "./SubagentSessions";
 import type { SubagentTreeNode } from "@/lib/api-types";
@@ -628,8 +629,7 @@ export function AppShell() {
     const token = ++workspaceRestoreTokenRef.current;
     const lastOpenSessionId = getLastOpenSession(projectKey);
     if (!lastOpenSessionId) return;
-    void fetch("/api/sessions")
-      .then((r) => (r.ok ? (r.json() as Promise<{ sessions: SessionInfo[] }>) : null))
+    void tryFetchJsonCached<{ sessions: SessionInfo[] }>("/api/sessions")
       .then((d) => {
         if (token !== workspaceRestoreTokenRef.current) return; // stale switch
         const s = d?.sessions.find((x) => x.id === lastOpenSessionId);
@@ -807,20 +807,16 @@ export function AppShell() {
     // a chance to refresh it.
     if (rootSessionInfo?.id === selectedRootId) return;
     setRootSessionInfo(null);
-    void fetch("/api/sessions", { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() as Promise<{ sessions: SessionInfo[] }> : null))
+    void tryFetchJsonCached<{ sessions: SessionInfo[] }>("/api/sessions")
       .then((data) => {
         const root = data?.sessions.find((session) => session.id === selectedRootId);
         if (root) setRootSessionInfo(root);
-      })
-      .catch(() => {});
+      });
   }, [rootSessionInfo, selectedRootId, selectedSession]);
 
   const resolveSessionById = useCallback(async (sessionId: string): Promise<SessionInfo | null> => {
-    const response = await fetch("/api/sessions", { cache: "no-store" });
-    if (!response.ok) return null;
-    const data = await response.json() as { sessions: SessionInfo[] };
-    return data.sessions.find((session) => session.id === sessionId) ?? null;
+    const data = await tryFetchJsonCached<{ sessions: SessionInfo[] }>("/api/sessions");
+    return data?.sessions.find((session) => session.id === sessionId) ?? null;
   }, []);
 
   const handleSubagentSelect = useCallback((node: SubagentTreeNode) => {
@@ -888,9 +884,9 @@ export function AppShell() {
     if (recoveredRef.current === selectedSession.id) return;
     recoveredRef.current = selectedSession.id;
     void (async () => {
-      const response = await fetch("/api/sessions", { cache: "no-store" });
-      if (!response.ok) return;
-      const sessions = (await response.json() as { sessions: SessionInfo[] }).sessions;
+      const data = await tryFetchJsonCached<{ sessions: SessionInfo[] }>("/api/sessions");
+      if (!data) return;
+      const sessions = data.sessions;
       const root = sessions.find((session) => session.id === selectedRootId) ?? null;
       let cursor = sessions.find((session) => session.id === selectedSession?.parentSessionId) ?? null;
       while (cursor) {
@@ -938,8 +934,7 @@ export function AppShell() {
   // handleCwdChange relies on. Hydrate it from the session list so switching
   // worktrees right after creating a session doesn't close the chat.
   const hydrateSelectedSession = useCallback((sessionId: string) => {
-    void fetch("/api/sessions", { cache: "no-store" })
-      .then((r) => (r.ok ? (r.json() as Promise<{ sessions: SessionInfo[] }>) : null))
+    void tryFetchJsonCached<{ sessions: SessionInfo[] }>("/api/sessions")
       .then((d) => {
         const full = d?.sessions.find((s) => s.id === sessionId);
         if (!full) return;
@@ -948,8 +943,7 @@ export function AppShell() {
             ? { ...prev, ...full, transient: full.transient ?? false }
             : prev
         ));
-      })
-      .catch(() => {});
+      });
   }, []);
 
   // Called by ChatWindow when a new session gets its real id from pi

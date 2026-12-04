@@ -16,6 +16,7 @@ import { Archive, ArrowDown, ArrowUp, ChevronRight, Ellipsis, Folder, FolderPlus
 import { useI18n } from "@/hooks/useI18n";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import { readArchivedSessionIds, writeArchivedSessionIds } from "@/lib/archived-sessions";
+import { fetchJsonCached } from "@/lib/api-cache";
 import { readStarredSessionIds, writeStarredSessionIds } from "@/lib/starred-sessions";
 import { filterProjectSessions, matchesSidebarQuery, sidebarProjectName, sidebarSessionTitle } from "@/lib/codex-sidebar-search";
 import type { ProjectPreference } from "@/lib/project-registry";
@@ -250,15 +251,17 @@ export function CodexSidebar({
   const collapseDefaultsInitializedRef = useRef(false);
 
   const fetchData = useCallback(async (force: boolean) => {
-    const [sessionsResponse, projectsResponse] = await Promise.all([
-      fetch(force ? "/api/sessions?force=1" : "/api/sessions", { cache: "no-store" }),
-      fetch("/api/projects", { cache: "no-store" }),
+    // Revalidating reads: the shell asks for this list from several places, and
+    // an unchanged catalogue comes back as 304 instead of megabytes of JSON.
+    const [sessionData, projectData] = await Promise.all([
+      fetchJsonCached<{ sessions: SessionInfo[]; runningSessionIds?: string[] }>(
+        // `?force=1` makes the server rescan, while the ETag still lets an
+        // unchanged catalogue come back as a bodyless 304.
+        force ? "/api/sessions?force=1" : "/api/sessions",
+        { cacheKey: "/api/sessions" },
+      ),
+      fetchJsonCached<{ projects: ProjectPreference[] }>("/api/projects"),
     ]);
-    if (!sessionsResponse.ok || !projectsResponse.ok) {
-      throw new Error(`HTTP ${sessionsResponse.status}/${projectsResponse.status}`);
-    }
-    const sessionData = await sessionsResponse.json() as { sessions: SessionInfo[]; runningSessionIds?: string[] };
-    const projectData = await projectsResponse.json() as { projects: ProjectPreference[] };
     setSessions(sessionData.sessions);
     setPreferences(projectData.projects);
     setRunningIds((current) => current.size ? current : new Set(sessionData.runningSessionIds ?? []));

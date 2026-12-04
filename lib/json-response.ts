@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 const MIN_GZIP_BYTES = 1024;
 
 function acceptedEncodingQuality(header: string, encoding: string): number {
@@ -29,6 +31,24 @@ function appendVary(headers: Headers, value: string): void {
   }
 }
 
+/**
+ * Cache tag for one serialized payload. Callers keep `Cache-Control: no-store`
+ * so browsers never serve a stale copy on their own; the client compares tags
+ * explicitly and skips a multi-hundred-kilobyte body when nothing changed.
+ */
+function etagFor(body: string): string {
+  return `"${createHash("sha1").update(body).digest("base64url")}"`;
+}
+
+function etagMatches(header: string, etag: string): boolean {
+  return header.split(",").some((candidate) => {
+    const value = candidate.trim();
+    if (value === "*") return true;
+    // Strong comparison, tolerating the weak prefix some clients echo back.
+    return (value.startsWith("W/") ? value.slice(2) : value) === etag;
+  });
+}
+
 export function jsonResponse(
   request: Request,
   data: unknown,
@@ -41,6 +61,15 @@ export function jsonResponse(
 
   if (isLargeEnough) {
     appendVary(headers, "Accept-Encoding");
+  }
+
+  const etag = etagFor(body);
+  headers.set("ETag", etag);
+  const ifNoneMatch = request.headers.get("If-None-Match");
+  if (ifNoneMatch && etagMatches(ifNoneMatch, etag)) {
+    // 304 carries no body, so it also skips the gzip work below.
+    headers.delete("Content-Type");
+    return new Response(null, { ...init, status: 304, headers });
   }
 
   if (
