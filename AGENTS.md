@@ -169,6 +169,9 @@ Newer pi emits `compaction_start` / `compaction_end`; older versions emitted `au
 - Sessions whose cwd points at a removed worktree are inferred back into the main project instead of becoming a phantom project row.
 - git prints POSIX-style absolute paths even on Windows, so every path read out of git goes through `toNativePath()` (`lib/paths.ts`) before it is compared or returned. Compare paths with `samePath()`, never `===` — raw equality made `isTopLevel` permanently false on Windows and hid the worktree switcher entirely. Branch names are not paths and must keep their forward slashes. Browser code cannot apply Node path rules, so `/api/worktrees` resolves `currentWorktreePath` server-side; the sidebar must use that identity for highlighting and removal fallback.
 
+### Context files: AGENTS.md always wins over AGENTS.override.md
+Pi hardcodes its discovery list in `loadContextFileFromDir()` — `AGENTS.override.md` first, then `AGENTS.md`/`AGENTS.MD`/`CLAUDE.md`/`CLAUDE.MD`, one file per directory — and exposes **no** setting, env var, or extension hook to change it. Pi Web therefore filters the resolved list through `DefaultResourceLoader`'s `agentsFilesOverride` hook, wired in `startRpcSession()` as `agentsFilesOverride: preferAgentsMdContextFiles` (`lib/context-files.ts`). Each `AGENTS.override.md` is swapped for the same directory's `AGENTS.md` (falling back through the SDK's remaining names); a directory with only an override contributes no context. Directory ordering from the SDK is preserved. Subagent profiles are unaffected — they already pass `noContextFiles: true`.
+
 ### File access allow-list
 - `/api/files` is intentionally not a general filesystem browser. Allowed roots come from session cwds, their resolved project roots, `~/pi-cwd-*`, and roots explicitly added with `allowFileRoot()`.
 - `/api/cwd/validate`, `/api/default-cwd`, and `/api/worktrees` call `allowFileRoot()` when they make a new location browsable.

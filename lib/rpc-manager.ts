@@ -8,6 +8,7 @@ import { resolve } from "path";
 import { validateAgentImages } from "./image-attachments";
 import { invalidateModelsCache } from "./models-cache";
 import { adoptCustomModels } from "./custom-model-scope";
+import { preferAgentsMdContextFiles } from "./context-files";
 import { resolveVisibleModels, selectInitialModelScope } from "./model-scope";
 import {
   createProjectCommandBashExtension,
@@ -2223,6 +2224,9 @@ export async function startRpcSession(
               ),
             ],
             extensionsOverride: (base) => preferUserBashExtension(preferPiWebSubagentExtension(base)),
+            // Pi Web always prefers AGENTS.md: the SDK hardcodes AGENTS.override.md
+            // first and exposes no setting to change it (see lib/context-files.ts).
+            agentsFilesOverride: preferAgentsMdContextFiles,
           },
       ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
     });
