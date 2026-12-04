@@ -10,6 +10,9 @@ import type { SessionInfo } from "@/lib/types";
 
 
 const SESSION_LIST_FIRST_MESSAGE_CHARS = 200;
+// The sidebar polls this endpoint. Reuse a scan for a few seconds unless the
+// caller explicitly forces a refresh; mutations already invalidate this cache.
+const SESSION_LIST_CACHE_MAX_AGE_MS = 60_000;
 
 export function compactSessionForList(session: SessionInfo): SessionInfo {
   if (session.firstMessage.length <= SESSION_LIST_FIRST_MESSAGE_CHARS) return session;
@@ -20,7 +23,7 @@ export async function GET(req: Request) {
   try {
     const force = new URL(req.url).searchParams.get("force") === "1";
     const [persistedSessions, runtimeSessions] = await Promise.all([
-      listAllSessions({ force }),
+      listAllSessions({ force, maxAgeMs: force ? 0 : SESSION_LIST_CACHE_MAX_AGE_MS }),
       attachSessionProjectInfo(getRpcSessionInfos()),
     ]);
     const sessions = attachSessionRelations(mergeSessionLists(persistedSessions, runtimeSessions)).map(compactSessionForList);

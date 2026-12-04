@@ -81,8 +81,19 @@ type SessionFileRecord = {
 
 type SessionIndexState = {
   files: Record<string, SessionFileRecord>;
-  dirty: boolean;
+  /** Paths whose record changed during this scan; only these rows are rewritten. */
+  upserts: Set<string>;
+  /** Paths that vanished from disk; only these rows are deleted. */
+  deletes: Set<string>;
 };
+
+function emptySessionIndex(files: Record<string, SessionFileRecord> = {}): SessionIndexState {
+  return { files, upserts: new Set(), deletes: new Set() };
+}
+
+function sessionIndexNeedsWrite(index: SessionIndexState): boolean {
+  return index.upserts.size > 0 || index.deletes.size > 0;
+}
 
 function getSessionsDir(): string {
   return join(getAgentDir(), "sessions");
@@ -168,21 +179,25 @@ function readSessionIndex(): SessionIndexState {
     for (const row of rows) mapped[row.path] = recordFromRow(row);
     return mapped;
   });
-  return { files: files ?? {}, dirty: false };
+  return emptySessionIndex(files ?? {});
 }
 
 function writeSessionIndex(index: SessionIndexState): void {
   withSessionIndexDb((db) => {
     db.exec("BEGIN");
     try {
-      db.exec("DELETE FROM files");
-      const insert = db.prepare(`
-        INSERT INTO files (
+      const upsert = db.prepare(`
+        INSERT OR REPLACE INTO files (
           path, size, mtimeMs, id, cwd, name, created, modified, firstMessage, messageCount, parentSession
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
-      for (const [path, rec] of Object.entries(index.files)) {
-        insert.run(
+      const remove = db.prepare("DELETE FROM files WHERE path = ?");
+      // Only touched rows are written: a new message rewrites one record instead
+      // of the whole catalogue, so polling during a live turn stays cheap.
+      for (const path of index.upserts) {
+        const rec = index.files[path];
+        if (!rec) continue;
+        upsert.run(
           path,
           rec.size,
           rec.mtimeMs,
@@ -195,6 +210,10 @@ function writeSessionIndex(index: SessionIndexState): void {
           rec.messageCount,
           rec.parentSession ?? null,
         );
+      }
+      for (const path of index.deletes) {
+        if (index.files[path]) continue;
+        remove.run(path);
       }
       db.exec("COMMIT");
     } catch (error) {
@@ -364,7 +383,8 @@ function sessionInfoFromFile(filePath: string, index: SessionIndexState): Sessio
     rec = scanSessionFileSync(filePath, st);
     if (rec) {
       index.files[key] = rec;
-      index.dirty = true;
+      index.upserts.add(key);
+      index.deletes.delete(key);
     }
   }
   if (!rec) return null;
@@ -423,12 +443,13 @@ async function loadAllSessions(): Promise<SessionInfo[]> {
   for (const path of Object.keys(index.files)) {
     if (used.has(path)) continue;
     delete index.files[path];
-    index.dirty = true;
+    index.upserts.delete(path);
+    index.deletes.add(path);
   }
 
   applyParentSessionIds(sessions, index);
   sessions.sort((a, b) => b.modified.localeCompare(a.modified));
-  if (index.dirty) writeSessionIndex(index);
+  if (sessionIndexNeedsWrite(index)) writeSessionIndex(index);
   return attachSessionProjectInfo(sessions);
 }
 
@@ -470,7 +491,7 @@ function inferParentSessionPath(filePath: string): string | undefined {
 /** Finds child JSONL files stored under `{parentStem}/.../session.jsonl`. */
 export function discoverNestedSessions(
   parents: Array<Pick<SessionInfo, "id" | "path">>,
-  index: SessionIndexState = { files: {}, dirty: false },
+  index: SessionIndexState = emptySessionIndex(),
 ): SessionInfo[] {
   const pathToId = new Map(parents.map((parent) => [sessionPathKey(parent.path), parent.id]));
   const found: SessionInfo[] = [];
@@ -494,9 +515,29 @@ export function discoverNestedSessions(
   return found;
 }
 
-export async function listAllSessions(options: { force?: boolean } = {}): Promise<SessionInfo[]> {
+export interface ListAllSessionsOptions {
+  force?: boolean;
+  /**
+   * Reuse a scan younger than this instead of walking the session log again.
+   * Defaults to 0: listings stay byte-fresh, because a session created or
+   * appended to milliseconds ago must show up in the sidebar immediately.
+   * Only callers that tolerate a stale catalogue (polling dashboard views)
+   * should opt in.
+   */
+  maxAgeMs?: number;
+}
+
+export async function listAllSessions(options: ListAllSessionsOptions = {}): Promise<SessionInfo[]> {
   if (options.force) invalidateSessionListCache();
   const generation = globalThis.__piSessionListGeneration ?? 0;
+  const maxAgeMs = options.maxAgeMs ?? 0;
+
+  if (maxAgeMs > 0) {
+    const cached = globalThis.__piSessionListCache;
+    if (cached && cached.generation === generation && Date.now() - cached.ts <= maxAgeMs) {
+      return cached.data;
+    }
+  }
 
   // Coalescing dedup: concurrent callers share the same in-flight promise
   // only while it belongs to the current cache generation.
@@ -509,8 +550,9 @@ export async function listAllSessions(options: { force?: boolean } = {}): Promis
     // scan for the current generation. Returning the stale result here made a
     // refresh race indistinguishable from a successful refresh.
     if ((globalThis.__piSessionListGeneration ?? 0) !== generation) {
-      return listAllSessions();
+      return listAllSessions(options);
     }
+    globalThis.__piSessionListCache = { data, ts: Date.now(), generation };
     return data;
   });
   const trackedPromise = loadPromise.finally(() => {
@@ -534,7 +576,7 @@ declare global {
   var __piSessionListPromise: Promise<SessionInfo[]> | undefined;
   var __piSessionListPromiseGeneration: number | undefined;
   var __piSessionListGeneration: number | undefined;
-  var __piSessionListCache: { data: SessionInfo[]; ts: number } | undefined;
+  var __piSessionListCache: { data: SessionInfo[]; ts: number; generation: number } | undefined;
   var __piListSessionFiles: (() => string[] | Promise<string[]>) | undefined;
 }
 
@@ -906,7 +948,7 @@ function entryToUiMessage(
 export function readCachedSessionInfo(filePath: string): SessionInfo | null {
   const index = readSessionIndex();
   const info = sessionInfoFromFile(filePath, index);
-  if (index.dirty) writeSessionIndex(index);
+  if (sessionIndexNeedsWrite(index)) writeSessionIndex(index);
   return info;
 }
 

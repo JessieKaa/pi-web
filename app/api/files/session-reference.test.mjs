@@ -5,6 +5,11 @@ import { join } from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
 
+// Keep the registry isolated from the developer's real ~/.pi/agent projects:
+// a project path such as /tmp would legitimately allow sibling temp dirs and
+// make these access-control assertions environment-dependent.
+process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "pi-web-ref-agent-"));
+
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, moduleCache: false });
 const { GET } = await jiti.import("./[...path]/route.ts");
 const { cacheSessionPath } = await jiti.import("../../../lib/session-reader.ts");

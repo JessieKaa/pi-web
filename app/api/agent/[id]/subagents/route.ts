@@ -28,6 +28,9 @@ import type { SubagentRunInfo } from "@/lib/subagents";
 // child session id is resolved to an owned child before any control runs.
 // ============================================================================
 
+/** Durable tree nodes may lag the session catalogue by at most one poll tick. */
+const SUBAGENT_TREE_LIST_MAX_AGE_MS = 2_500;
+
 export interface SubagentRouteDeps {
   listSessions: () => Promise<SessionInfo[]>;
   getWrapper: (id: string) => AgentSessionWrapper | undefined;
@@ -41,10 +44,11 @@ export interface SubagentRouteDeps {
 }
 
 const defaultDeps: SubagentRouteDeps = {
-  // The cached session list (30s TTL) is fresh enough for durable tree nodes;
-  // forcing a full re-scan on every poll made 1.5s polling rebuild the whole
-  // session index (including nested discovery) per tick.
-  listSessions: () => listAllSessions(),
+  // The browser polls this tree every 1.5s. A full catalog rescan per tick cost
+  // 60-120ms of disk I/O for a payload that is usually unchanged, so durable
+  // nodes may come from a scan up to one poll behind. Live run state below comes
+  // from the in-process runtime map and stays exact.
+  listSessions: () => listAllSessions({ maxAgeMs: SUBAGENT_TREE_LIST_MAX_AGE_MS }),
   getWrapper: (id) => getRpcSession(id),
   startWrapper: async (id, filePath) => startRpcSession(id, filePath, undefined),
   resolveSessionPath: async (id) => resolveSessionPath(id),

@@ -22,7 +22,7 @@ const { cacheSessionPath } = await jiti.import("../../../lib/session-reader.ts")
 
 test("session listing merges live registry snapshots and honors force refresh", () => {
   assert.match(listRoute, /searchParams\.get\("force"\) === "1"/);
-  assert.match(listRoute, /listAllSessions\(\{ force \}\)/);
+  assert.match(listRoute, /listAllSessions\(\{ force, maxAgeMs: force \? 0 : SESSION_LIST_CACHE_MAX_AGE_MS \}\)/);
   assert.match(listRoute, /attachSessionProjectInfo\(getRpcSessionInfos\(\)\)/);
   assert.match(listRoute, /jsonResponse\(/);
   assert.match(detailRoute, /jsonResponse\(req,/);

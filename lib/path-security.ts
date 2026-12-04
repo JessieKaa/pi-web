@@ -1,4 +1,4 @@
-import { realpathSync } from "fs";
+import { existsSync, realpathSync } from "fs";
 import path from "path";
 import { isWindowsAbsolutePath } from "./paths";
 
@@ -30,13 +30,21 @@ export function isExistingPathWithinRoots(target: string, roots: Set<string>): b
     return false;
   }
 
-  const realRoots = new Set<string>();
+  // Fast path: most targets and roots are already canonical. Avoid resolving
+  // every root: a migrated session catalogue can contribute hundreds of roots
+  // that do not exist on this machine, and realpathSync() on each of them on
+  // every API request costs seconds.
+  if (isPathWithinRoots(realTarget, roots)) return true;
+
+  // Symlinked roots (e.g. /tmp -> /private/tmp) need their own resolution.
+  // A root that does not exist cannot contain an existing target, so skip it.
   for (const root of roots) {
+    if (!existsSync(root)) continue;
     try {
-      realRoots.add(realpathSync(root));
+      if (isPathWithinRoots(realTarget, new Set([realpathSync(root)]))) return true;
     } catch {
-      // Ignore stale roots derived from removed sessions or worktrees.
+      // Ignore stale or unreadable roots.
     }
   }
-  return isPathWithinRoots(realTarget, realRoots);
+  return false;
 }
