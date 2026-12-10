@@ -736,6 +736,13 @@ html.keyboard-open .extension-status-shelf {
   background: var(--bg);
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.12);
 }
+.attachment-menu-anchor { position: relative; flex-shrink: 0; }
+.attachment-menu { left: 0; min-width: 240px; background: var(--bg-panel); }
+.attachment-menu button { display: block; width: 100%; padding: 9px 12px; text-align: left; border: 0; background: transparent; color: var(--text-dim); cursor: pointer; }
+.attachment-menu button:hover, .attachment-menu button:focus-visible { color: var(--accent); }
+.attachment-menu button span { display: block; font-size: var(--text-meta); }
+.attachment-undo { margin-bottom: 6px; color: var(--text-dim); font-size: var(--text-meta); }
+.attachment-undo button { border: 0; background: transparent; color: var(--accent); cursor: pointer; padding: 2px; }
 @media (max-width: 640px) {
   .composer-icon-hit::after {
     position: absolute;

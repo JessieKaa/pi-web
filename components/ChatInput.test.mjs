@@ -607,3 +607,29 @@ test("reference chips survive draft storage, rekeying and composer remounts", ()
   clearDraft(key);
   clearDraft(nextKey);
 });
+
+test("attach menu, pickers, upload and undo share the intake contracts", async () => {
+  const source = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  assert.match(source, /onClick=\{\(\) => setAttachMenuOpen\(\(open\) => !open\)\}/);
+  assert.match(source, /t\("chat.attachImage"\)/);
+  assert.match(source, /t\("chat.attachFile"\)/);
+  assert.match(source, /ref=\{fileInputRef\}[\s\S]*?accept="image\/\*"/);
+  assert.match(source, /ref=\{uploadInputRef\} type="file" multiple hidden/);
+  assert.match(source, /partitionAttachments\(files, \{ maxBytes: MAX_ATTACHMENT_FILE_BYTES \}\)/);
+  assert.match(source, /batch.map\(\(file\) => buildAtMentionText\(file.reference, false\)\)/);
+  assert.match(source, /undoUploadedFiles\(batch.directory, batch.files.map/);
+  assert.match(source, /stripAttachmentReferences\(current, batch.files.filter/);
+  assert.match(source, /if \(!result.uploaded.length \|\| startingDraft !== draftKeyRef.current \|\| startingEpoch !== uploadEpochRef.current\) return/);
+  assert.match(source, /confirmReplace:/);
+});
+
+test("uploaded references are inserted once and removed after undo", async () => {
+  const { attachmentReference, stripAttachmentReferences, partitionAttachments, MAX_ATTACHMENT_FILE_BYTES } = await jiti.import("../lib/attachment-intake.ts");
+  const { buildAtMentionText } = await jiti.import("../lib/file-fuzzy.ts");
+  const references = ["/repo/a.txt", "/tmp/b file.txt"].map((path) => attachmentReference(path, "/repo").value);
+  const tokens = references.map((path) => buildAtMentionText(path, false)).join("");
+  assert.equal(tokens, '@a.txt @"/tmp/b file.txt" ');
+  assert.equal(stripAttachmentReferences(`hello ${tokens}world`, references), "hello world");
+  const tooLarge = { name: "big.txt", type: "text/plain", size: MAX_ATTACHMENT_FILE_BYTES + 1 };
+  assert.deepEqual(partitionAttachments([tooLarge]).rejected.map((item) => item.name), ["big.txt"]);
+});
