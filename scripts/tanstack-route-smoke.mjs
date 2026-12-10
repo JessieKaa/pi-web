@@ -181,6 +181,11 @@ export async function smokeAllRoutes({ origin, authHeaders = {} }) {
       headers: { "content-type": "application/json" },
       body: "{}",
     });
+    await probe("GET", "/api/session-flags", [200]);
+    await probe("PUT", "/api/session-flags", [400], {
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
     await probe("GET", "/api/steering-settings", [200]);
     await probe("GET", "/api/upload-directory", [400]);
     await probe("PUT", "/api/steering-settings", [400], {

@@ -15,10 +15,8 @@ import { createPortal } from "react-dom";
 import { Archive, ArrowDown, ArrowUp, ChevronRight, Ellipsis, Folder, FolderPlus, ListMinus, LoaderCircle, MessageSquare, PanelLeft, Pencil, Pin, PinOff, Plus, RefreshCw, Search, Star, StarOff, Trash2, X } from "lucide-react";
 import { useI18n } from "@/hooks/useI18n";
 import { formatRelativeTime } from "@/lib/i18n/format";
-import { readArchivedSessionIds, writeArchivedSessionIds } from "@/lib/archived-sessions";
 import { sessionIdsToArchive } from "@/lib/sidebar-archive-all";
 import { fetchJsonCached } from "@/lib/api-cache";
-import { readStarredSessionIds, writeStarredSessionIds } from "@/lib/starred-sessions";
 import { filterProjectSessions, matchesSidebarQuery, sidebarProjectName, sidebarSessionTitle } from "@/lib/codex-sidebar-search";
 import type { ProjectPreference } from "@/lib/project-registry";
 import { discloseProjectSessions, PROJECT_SESSION_INCREMENT, PROJECT_SESSION_INITIAL_LIMIT } from "@/lib/project-session-disclosure";
@@ -35,6 +33,13 @@ interface Props {
   onSelectSession: (session: SessionInfo, isRestore?: boolean) => void;
   onNewSession?: (sessionId: string, cwd: string) => void;
   initialSessionId?: string | null;
+  /** Session flags are server-backed so every browser agrees on them. */
+  starredIds: ReadonlySet<string>;
+  archivedIds: ReadonlySet<string>;
+  pinnedRecentIds: ReadonlySet<string>;
+  onSetStarred: (id: string, value: boolean) => void;
+  onSetArchived: (ids: string | string[], value: boolean) => void;
+  onSetPinnedRecent: (id: string, value: boolean) => void;
   skipInitialProjectSelection?: boolean;
   onInitialRestoreDone?: () => void;
   refreshKey?: number;
@@ -69,7 +74,6 @@ const UNREAD_STORAGE_KEY = "pi-web:unread-session-ids";
 const RECENT_OPEN_STORAGE_KEY = "pi-web:recent-open";
 const PROJECTS_OPEN_STORAGE_KEY = "pi-web:projects-open";
 const STARRED_OPEN_STORAGE_KEY = "pi-web:starred-open";
-const PINNED_RECENT_STORAGE_KEY = "pi-web:pinned-recent-session-ids";
 // The running-events SSE is the fast path. These bound how long a dropped or
 // half-open stream can freeze the sidebar's running spinner.
 const RUNNING_EVENTS_RECONNECT_MS = 2_000;
@@ -180,6 +184,12 @@ export function CodexSidebar({
   onSelectSession,
   onNewSession,
   initialSessionId,
+  starredIds,
+  archivedIds,
+  pinnedRecentIds,
+  onSetStarred,
+  onSetArchived,
+  onSetPinnedRecent,
   skipInitialProjectSelection,
   onInitialRestoreDone,
   refreshKey,
@@ -214,9 +224,6 @@ export function CodexSidebar({
   const [collapsed, setCollapsed] = useState<Set<string>>(() => readStringSet(COLLAPSED_STORAGE_KEY));
   const [runningIds, setRunningIds] = useState<Set<string>>(new Set());
   const [unreadIds, setUnreadIds] = useState<Set<string>>(() => readStringSet(UNREAD_STORAGE_KEY));
-  const [archivedIds, setArchivedIds] = useState<Set<string>>(() => readArchivedSessionIds());
-  const [starredIds, setStarredIds] = useState<Set<string>>(() => readStarredSessionIds());
-  const [pinnedRecentIds, setPinnedRecentIds] = useState<Set<string>>(() => readStringSet(PINNED_RECENT_STORAGE_KEY));
   const [hiddenRecentAt, setHiddenRecentAt] = useState(readHiddenRecentSessions);
   const [menuProject, setMenuProject] = useState<{ path: string; left: number; top: number } | null>(null);
   const [renamingProject, setRenamingProject] = useState<string | null>(null);
@@ -304,7 +311,6 @@ export function CodexSidebar({
   useEffect(() => { void loadData(false); }, [loadData, refreshKey]);
   useEffect(() => { writeStringSet(COLLAPSED_STORAGE_KEY, collapsed); }, [collapsed]);
   useEffect(() => { writeStringSet(UNREAD_STORAGE_KEY, unreadIds); }, [unreadIds]);
-  useEffect(() => { writeStringSet(PINNED_RECENT_STORAGE_KEY, pinnedRecentIds); }, [pinnedRecentIds]);
   useEffect(() => { writeHiddenRecentSessions(hiddenRecentAt); }, [hiddenRecentAt]);
   useEffect(() => {
     try {
@@ -320,9 +326,6 @@ export function CodexSidebar({
       // Browser storage is best-effort.
     }
   }, [projectsOpen]);
-  useEffect(() => { writeArchivedSessionIds(archivedIds); }, [archivedIds]);
-  useEffect(() => { setArchivedIds(readArchivedSessionIds()); }, [refreshKey]);
-  useEffect(() => { writeStarredSessionIds(starredIds); }, [starredIds]);
   useEffect(() => {
     try {
       localStorage.setItem(STARRED_OPEN_STORAGE_KEY, starredOpen ? "1" : "0");
@@ -530,21 +533,14 @@ export function CodexSidebar({
   }, [onSelectSession]);
 
   const toggleStarred = useCallback((sessionId: string) => {
-    setStarredIds((current) => {
-      const next = new Set(current);
-      if (next.has(sessionId)) next.delete(sessionId);
-      else next.add(sessionId);
-      return next;
-    });
-  }, []);
+    onSetStarred(sessionId, !starredIds.has(sessionId));
+  }, [onSetStarred, starredIds]);
 
   const archiveAllSessions = useCallback((projectPath: string) => {
-    setArchivedIds((current) => {
-      const ids = sessionIdsToArchive(sessions, projectPath, current);
-      return ids.length ? new Set([...current, ...ids]) : current;
-    });
+    const ids = sessionIdsToArchive(sessions, projectPath, archivedIds);
+    if (ids.length) onSetArchived(ids, true);
     setMenuProject(null);
-  }, [sessions]);
+  }, [archivedIds, onSetArchived, sessions]);
 
   const closeQuickSwitcher = useCallback(() => {
     quickDialogRef.current?.close();
@@ -1012,19 +1008,10 @@ export function CodexSidebar({
                   pinned={pinnedRecentIds.has(session.id)}
                   starred={starredIds.has(session.id)}
                   onToggleStar={() => toggleStarred(session.id)}
-                  onTogglePinned={() => setPinnedRecentIds((current) => {
-                    const next = new Set(current);
-                    next.has(session.id) ? next.delete(session.id) : next.add(session.id);
-                    return next;
-                  })}
+                  onTogglePinned={() => onSetPinnedRecent(session.id, !pinnedRecentIds.has(session.id))}
                   onRemoveFromRecent={() => {
                     setHiddenRecentAt((current) => new Map(current).set(session.id, session.modified));
-                    setPinnedRecentIds((current) => {
-                      if (!current.has(session.id)) return current;
-                      const next = new Set(current);
-                      next.delete(session.id);
-                      return next;
-                    });
+                    if (pinnedRecentIds.has(session.id)) onSetPinnedRecent(session.id, false);
                   }}
                   relativeTime={formatRelativeTime(session.modified, locale)}
                   onSelect={() => selectSession(session)}
@@ -1036,14 +1023,14 @@ export function CodexSidebar({
                       next.delete(session.id);
                       return next;
                     });
-                    setPinnedRecentIds((current) => { const next = new Set(current); next.delete(session.id); return next; });
-                    setStarredIds((current) => { const next = new Set(current); next.delete(session.id); return next; });
+                    if (pinnedRecentIds.has(session.id)) onSetPinnedRecent(session.id, false);
+                    if (starredIds.has(session.id)) onSetStarred(session.id, false);
                     onSessionDeleted?.(session.id);
                     void loadData(false);
                   }}
                   onArchive={() => {
-                    setPinnedRecentIds((current) => { const next = new Set(current); next.delete(session.id); return next; });
-                    setArchivedIds((current) => new Set(current).add(session.id));
+                    if (pinnedRecentIds.has(session.id)) onSetPinnedRecent(session.id, false);
+                    onSetArchived(session.id, true);
                     setUnreadIds((current) => {
                       if (!current.has(session.id)) return current;
                       const next = new Set(current);
@@ -1208,12 +1195,12 @@ export function CodexSidebar({
                             next.delete(session.id);
                             return next;
                           });
-                          setStarredIds((current) => { const next = new Set(current); next.delete(session.id); return next; });
+                          if (starredIds.has(session.id)) onSetStarred(session.id, false);
                           onSessionDeleted?.(session.id);
                           void loadData(false);
                         }}
                         onArchive={() => {
-                          setArchivedIds((current) => new Set(current).add(session.id));
+                          onSetArchived(session.id, true);
                           setUnreadIds((current) => {
                             if (!current.has(session.id)) return current;
                             const next = new Set(current);
@@ -1285,8 +1272,8 @@ export function CodexSidebar({
               onSelect={() => selectSession(session)}
               onChanged={() => void loadData(false)}
               onDeleted={() => {
-                setStarredIds((current) => { const next = new Set(current); next.delete(session.id); return next; });
-                setPinnedRecentIds((current) => { const next = new Set(current); next.delete(session.id); return next; });
+                if (starredIds.has(session.id)) onSetStarred(session.id, false);
+                if (pinnedRecentIds.has(session.id)) onSetPinnedRecent(session.id, false);
                 setHiddenRecentAt((current) => {
                   if (!current.has(session.id)) return current;
                   const next = new Map(current);
@@ -1297,7 +1284,7 @@ export function CodexSidebar({
                 void loadData(false);
               }}
               onArchive={() => {
-                setArchivedIds((current) => new Set(current).add(session.id));
+                onSetArchived(session.id, true);
                 setUnreadIds((current) => {
                   if (!current.has(session.id)) return current;
                   const next = new Set(current);

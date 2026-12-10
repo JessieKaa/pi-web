@@ -580,6 +580,11 @@ declare global {
   var __piListSessionFiles: (() => string[] | Promise<string[]>) | undefined;
 }
 
+/** Bumped by every mutation; a cached list response is keyed on it. */
+export function getSessionListGeneration(): number {
+  return globalThis.__piSessionListGeneration ?? 0;
+}
+
 export function invalidateSessionListCache(): void {
   globalThis.__piSessionListGeneration = (globalThis.__piSessionListGeneration ?? 0) + 1;
   globalThis.__piSessionListCache = undefined;

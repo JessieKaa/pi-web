@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 
 const MIN_GZIP_BYTES = 1024;
 
@@ -82,4 +83,65 @@ export function jsonResponse(
   }
 
   return new Response(body, { ...init, headers });
+}
+
+interface CachedPayload {
+  body: string;
+  etag: string;
+  gzip: ArrayBuffer | null;
+}
+
+/**
+ * A large, expensive body (`/api/sessions` is ~2 MB) is serialized, hashed, and
+ * gzipped once per revision instead of on every poll. Callers provide a key that
+ * changes whenever the data does; `null` bypasses the cache for a forced read.
+ */
+const payloadCache = new Map<string, CachedPayload>();
+const MAX_CACHED_PAYLOADS = 4;
+
+function rememberPayload(key: string, payload: CachedPayload): void {
+  payloadCache.delete(key);
+  payloadCache.set(key, payload);
+  while (payloadCache.size > MAX_CACHED_PAYLOADS) {
+    const oldest = payloadCache.keys().next().value;
+    if (oldest === undefined) break;
+    payloadCache.delete(oldest);
+  }
+}
+
+export function jsonResponseCached(
+  request: Request,
+  data: unknown,
+  options: { cacheKey: string | null; init?: ResponseInit } = { cacheKey: null },
+): Response {
+  const init = options.init ?? {};
+  const key = options.cacheKey;
+  let payload = key === null ? undefined : payloadCache.get(key);
+  if (!payload) {
+    const body = JSON.stringify(data);
+    payload = { body, etag: etagFor(body), gzip: null };
+    if (key !== null) rememberPayload(key, payload);
+  }
+
+  const headers = new Headers(init.headers);
+  headers.set("Content-Type", "application/json; charset=utf-8");
+  const isLargeEnough = payload.body.length >= MIN_GZIP_BYTES;
+  if (isLargeEnough) appendVary(headers, "Accept-Encoding");
+  headers.set("ETag", payload.etag);
+
+  const ifNoneMatch = request.headers.get("If-None-Match");
+  if (ifNoneMatch && etagMatches(ifNoneMatch, payload.etag)) {
+    headers.delete("Content-Type");
+    return new Response(null, { ...init, status: 304, headers });
+  }
+
+  if (isLargeEnough && acceptedEncodingQuality(request.headers.get("Accept-Encoding") ?? "", "gzip") > 0) {
+    if (!payload.gzip) {
+      const compressed = gzipSync(payload.body);
+      payload.gzip = compressed.buffer.slice(compressed.byteOffset, compressed.byteOffset + compressed.byteLength) as ArrayBuffer;
+    }
+    headers.set("Content-Encoding", "gzip");
+    return new Response(payload.gzip, { ...init, headers });
+  }
+  return new Response(payload.body, { ...init, headers });
 }

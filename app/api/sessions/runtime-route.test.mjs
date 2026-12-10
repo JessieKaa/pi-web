@@ -24,7 +24,9 @@ test("session listing merges live registry snapshots and honors force refresh", 
   assert.match(listRoute, /searchParams\.get\("force"\) === "1"/);
   assert.match(listRoute, /listAllSessions\(\{ force, maxAgeMs: force \? 0 : SESSION_LIST_CACHE_MAX_AGE_MS \}\)/);
   assert.match(listRoute, /attachSessionProjectInfo\(getRpcSessionInfos\(\)\)/);
-  assert.match(listRoute, /jsonResponse\(/);
+  // The list is ~2 MB: the cached variant serializes it once per revision.
+  assert.match(listRoute, /jsonResponseCached\(/);
+  assert.match(listRoute, /cacheKey: force \? null : `\$\{getSessionListGeneration\(\)\}:\$\{runningSessionIds\.join\(","\)\}`/);
   assert.match(detailRoute, /jsonResponse\(req,/);
   assert.match(listRoute, /mergeSessionLists\(persistedSessions, runtimeSessions\)/);
   assert.match(listRoute, /"Cache-Control": "no-store"/);

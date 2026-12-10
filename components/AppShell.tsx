@@ -54,6 +54,7 @@ import { useIsMobile, useIsWideDesktop } from "@/hooks/useIsMobile";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { useAudio } from "@/hooks/useAudio";
+import { useSessionFlags } from "@/hooks/useSessionFlags";
 import { useTokenSpeedPreference } from "@/hooks/useTokenSpeedPreference";
 import { copyText } from "@/lib/clipboard";
 import { getFileName } from "@/lib/file-paths";
@@ -110,6 +111,7 @@ export function AppShell() {
   // also fire for tasks finishing in a non-active workspace whose ChatWindow
   // is not mounted. ChatWindow receives the audio callbacks as props.
   const { soundEnabled, onSoundToggle, playDoneSound, unlockAudio, soundEnabledRef } = useAudio();
+  const sessionFlags = useSessionFlags();
   const { tokenSpeedEnabled, onTokenSpeedToggle } = useTokenSpeedPreference();
   const [quoteSelectionEnabled, setQuoteSelectionEnabled] = useState(false);
   useEffect(() => {
@@ -1338,6 +1340,12 @@ export function AppShell() {
         onSelectSession={handleSelectSession}
         onNewSession={handleNewSession}
         initialSessionId={initialSessionId}
+        starredIds={sessionFlags.starred}
+        archivedIds={sessionFlags.archived}
+        pinnedRecentIds={sessionFlags.pinnedRecent}
+        onSetStarred={sessionFlags.setStar}
+        onSetArchived={sessionFlags.setArchived}
+        onSetPinnedRecent={sessionFlags.setPinnedRecent}
         skipInitialProjectSelection={initialNavigation.requestedCwd !== null}
         onInitialRestoreDone={handleInitialRestoreDone}
         refreshKey={refreshKey}
@@ -2619,6 +2627,8 @@ export function AppShell() {
         tokenSpeedEnabled={tokenSpeedEnabled}
         onTokenSpeedToggle={onTokenSpeedToggle}
         quoteSelectionEnabled={quoteSelectionEnabled}
+        archivedSessionIds={sessionFlags.archived}
+        onRestoreArchivedSession={(id) => sessionFlags.setArchived(id, false)}
         onQuoteSelectionChange={handleQuoteSelectionChange}
         uploadDestination={uploadDestination}
         onUploadDestinationChange={setUploadDestination}

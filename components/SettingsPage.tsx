@@ -32,7 +32,6 @@ import { useI18n } from "@/hooks/useI18n";
 import type { ThemePreference } from "@/hooks/useTheme";
 import type { Locale, LocalePlugin } from "@/lib/i18n/types";
 import { formatRelativeTime } from "@/lib/i18n/format";
-import { readArchivedSessionIds, writeArchivedSessionIds } from "@/lib/archived-sessions";
 import { fetchJsonCached, tryFetchJsonCached } from "@/lib/api-cache";
 import { sidebarSessionTitle } from "@/lib/codex-sidebar-search";
 import type { ProjectPreference } from "@/lib/project-registry";
@@ -104,6 +103,9 @@ interface Props {
   tokenSpeedEnabled: boolean;
   onTokenSpeedToggle: () => void;
   quoteSelectionEnabled: boolean;
+  /** Server-backed flags: archived sessions are shared across browsers. */
+  archivedSessionIds: ReadonlySet<string>;
+  onRestoreArchivedSession: (id: string) => void;
   uploadDestination: UploadDestination;
   onUploadDestinationChange: (value: UploadDestination) => void;
   onQuoteSelectionChange: (enabled: boolean) => void;
@@ -142,6 +144,8 @@ export function SettingsPage({
   tokenSpeedEnabled,
   onTokenSpeedToggle,
   quoteSelectionEnabled,
+  archivedSessionIds,
+  onRestoreArchivedSession,
   uploadDestination,
   onUploadDestinationChange,
   onQuoteSelectionChange,
@@ -155,7 +159,6 @@ export function SettingsPage({
   const [section, setSection] = useState<SettingsSection>("general");
   const [projects, setProjects] = useState<ProjectPreference[]>([]);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
-  const [archivedSessionIds, setArchivedSessionIds] = useState<Set<string>>(() => new Set());
   const [projectsLoading, setProjectsLoading] = useState(false);
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [restoringProjects, setRestoringProjects] = useState<Set<string>>(new Set());
@@ -494,7 +497,6 @@ export function SettingsPage({
       // The archived list is a client-side join, so a failed session read still
       // renders archived projects instead of blanking the page.
       if (sessionData) setSessions(sessionData.sessions);
-      setArchivedSessionIds(readArchivedSessionIds());
     } catch (cause) {
       setProjectsError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -532,15 +534,10 @@ export function SettingsPage({
   }, [loadProjects, onProjectsChanged, restoringProjects]);
 
   const restoreSession = useCallback((id: string) => {
-    setArchivedSessionIds((current) => {
-      if (!current.has(id)) return current;
-      const next = new Set(current);
-      next.delete(id);
-      writeArchivedSessionIds(next);
-      return next;
-    });
+    if (!archivedSessionIds.has(id)) return;
+    onRestoreArchivedSession(id);
     onProjectsChanged();
-  }, [onProjectsChanged]);
+  }, [archivedSessionIds, onProjectsChanged, onRestoreArchivedSession]);
 
   const sections: { id: SettingsSection; label: string; disabled: boolean }[] = [
     { id: "general", label: t("settings.general"), disabled: false },

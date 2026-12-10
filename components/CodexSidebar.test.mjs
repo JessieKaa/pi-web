@@ -142,10 +142,12 @@ test("preserves desktop session context menus and styled dirty-worktree confirma
   assert.doesNotMatch(sidebar, /window\.confirm/);
 });
 
-test("starred sessions live in a flat section below projects and persist locally", () => {
-  assert.match(sidebar, /readStarredSessionIds\(\)/);
-  assert.match(sidebar, /writeStarredSessionIds\(starredIds\)/);
-  assert.match(sidebar, /const \[starredIds, setStarredIds\] = useState<Set<string>>/);
+test("starred sessions live in a flat section below projects and are server-backed", () => {
+  // The ids arrive as props: /api/session-flags keeps them shared across browsers.
+  assert.match(sidebar, /starredIds: ReadonlySet<string>/);
+  assert.match(sidebar, /onSetStarred: \(id: string, value: boolean\) => void/);
+  assert.match(sidebar, /onSetStarred\(sessionId, !starredIds\.has\(sessionId\)\)/);
+  assert.doesNotMatch(sidebar, /readStarredSessionIds|writeStarredSessionIds/);
   assert.match(sidebar, /className="codex-sidebar-section codex-sidebar-starred"/);
   assert.match(sidebar, /const starredSessions = useMemo/);
   assert.match(sidebar, /starredSessions\.map\(\(session\) => \(/);
@@ -159,15 +161,18 @@ test("starred sessions live in a flat section below projects and persist locally
   assert.match(sidebar, /archivedIds\.has\(session\.id\)/);
 });
 
-test("session overflow menu portals, dismisses, and archives locally", () => {
-  assert.match(sidebar, /readArchivedSessionIds\(\)/);
+test("session overflow menu portals, dismisses, and archives through the server", () => {
+  assert.match(sidebar, /archivedIds: ReadonlySet<string>/);
+  assert.match(sidebar, /onSetArchived: \(ids: string \| string\[\], value: boolean\) => void/);
+  assert.match(sidebar, /onSetArchived\(session\.id, true\)/);
+  assert.doesNotMatch(sidebar, /readArchivedSessionIds|writeArchivedSessionIds/);
   assert.match(sidebar, /archivedIds\.has\(session\.id\) \|\| seen\.has\(session\.id\)/);
   assert.match(sidebar, /sidebar\.archiveSession/);
   assert.match(sidebar, /codex-project-menu-portal/);
   assert.match(sidebar, /document\.addEventListener\("mousedown", onPointerDown\)/);
   assert.match(sidebar, /document\.addEventListener\("keydown", onKeyDown, true\)/);
   assert.match(settings, /sidebar\.restoreSession/);
-  assert.match(settings, /writeArchivedSessionIds\(next\)/);
+  assert.match(settings, /onRestoreArchivedSession\(id\)/);
 });
 
 test("desktop sidebar exposes new task, projects, and recent sessions", () => {
@@ -253,8 +258,7 @@ test("recent sessions are grouped by project and preserve activity and session m
   assert.match(sidebar, /projectSessions\.map\(\(session\) => \(/);
   assert.match(sidebar, /<SessionRow[\s\S]*?variant="recent"/);
   assert.match(sidebar, /pinned=\{pinnedRecentIds\.has\(session\.id\)\}/);
-  assert.match(sidebar, /onTogglePinned=\{\(\) => setPinnedRecentIds/);
-  assert.match(sidebar, /PINNED_RECENT_STORAGE_KEY/);
+  assert.match(sidebar, /onTogglePinned=\{\(\) => onSetPinnedRecent\(session\.id, !pinnedRecentIds\.has\(session\.id\)\)\}/);
   assert.match(sidebar, /relativeTime=\{formatRelativeTime\(session\.modified, locale\)\}/);
   assert.match(sidebar, /sidebar\.unpin/);
   assert.match(sidebar, /sidebar\.pin/);
@@ -272,7 +276,7 @@ test("recent menu can remove a session from Recent while keeping its project row
   const sessionRow = sidebar.slice(sidebar.indexOf("function SessionRow("));
   assert.match(recentRow, /onRemoveFromRecent=\{\(\) => \{/);
   assert.match(recentRow, /setHiddenRecentAt\(\(current\) => new Map\(current\)\.set\(session\.id, session\.modified\)\)/);
-  assert.match(recentRow, /setPinnedRecentIds\(\(current\) => \{/);
+  assert.match(recentRow, /if \(pinnedRecentIds\.has\(session\.id\)\) onSetPinnedRecent\(session\.id, false\)/);
   assert.match(sessionRow, /\{isRecent && onRemoveFromRecent && \([\s\S]*?sidebar\.removeFromRecent/);
   assert.match(sidebar, /writeHiddenRecentSessions\(hiddenRecentAt\)/);
   assert.match(sidebar, /pruneHiddenRecentSessions\(current, visibleSessions\)/);
@@ -414,9 +418,8 @@ test("project archive-all menu action is disabled without visible sessions and c
   assert.match(sidebar, /import \{ sessionIdsToArchive \} from "@\/lib\/sidebar-archive-all"/);
   assert.match(sidebar, /role="menuitem" disabled=\{project\.sessions\.length === 0\} onClick=\{\(\) => archiveAllSessions\(project\.path\)\}[\s\S]*?sidebar\.archiveAllSessions/);
   const handler = sidebar.slice(sidebar.indexOf("const archiveAllSessions ="), sidebar.indexOf("const closeQuickSwitcher ="));
-  assert.match(handler, /setArchivedIds\(\(current\) =>/);
-  assert.match(handler, /sessionIdsToArchive\(sessions, projectPath, current\)/);
-  assert.match(handler, /new Set\(\[\.\.\.current, \.\.\.ids\]\)/);
+  assert.match(handler, /sessionIdsToArchive\(sessions, projectPath, archivedIds\)/);
+  assert.match(handler, /onSetArchived\(ids, true\)/);
   assert.match(handler, /setMenuProject\(null\)/);
   assert.doesNotMatch(handler, /updateProject\(|fetch\(/);
   assert.match(sidebar, /sidebar\.archiveProject/);

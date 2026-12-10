@@ -1,11 +1,12 @@
 import {
   attachSessionProjectInfo,
+  getSessionListGeneration,
   listAllSessions,
   mergeSessionLists,
 } from "@/lib/session-reader";
 import { getRpcSessionInfos, getRunningRpcSessionIds } from "@/lib/rpc-manager";
 import { attachSessionRelations } from "@/lib/session-relations";
-import { jsonResponse } from "@/lib/json-response";
+import { jsonResponseCached } from "@/lib/json-response";
 import type { SessionInfo } from "@/lib/types";
 
 
@@ -27,10 +28,16 @@ export async function GET(req: Request) {
       attachSessionProjectInfo(getRpcSessionInfos()),
     ]);
     const sessions = attachSessionRelations(mergeSessionLists(persistedSessions, runtimeSessions)).map(compactSessionForList);
-    return jsonResponse(
+    const runningSessionIds = getRunningRpcSessionIds();
+    return jsonResponseCached(
       req,
-      { sessions, runningSessionIds: getRunningRpcSessionIds() },
-      { headers: { "Cache-Control": "no-store" } },
+      { sessions, runningSessionIds },
+      {
+        // Serialize once per revision: the sidebar polls this endpoint and the
+        // body is ~2 MB (≈370 KB gzipped).
+        cacheKey: force ? null : `${getSessionListGeneration()}:${runningSessionIds.join(",")}`,
+        init: { headers: { "Cache-Control": "no-store" } },
+      },
     );
   } catch (error) {
     return Response.json(
