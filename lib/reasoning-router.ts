@@ -47,6 +47,16 @@ function isRouterSetting(value: unknown): value is RouterSetting {
   return value === "off" || value === "auto" || isRouterMode(value);
 }
 
+function promptText(event: BeforeAgentStartEvent): string {
+  if (event.messageType !== "custom") return event.prompt;
+  const { content } = event.message;
+  if (typeof content === "string") return content;
+  return content
+    .map((part) => (part.type === "text" ? part.text : ""))
+    .filter((text) => text.length > 0)
+    .join("\n");
+}
+
 function countMatches(text: string, pattern: RegExp): number {
   return [...text.matchAll(pattern)].length;
 }
@@ -152,9 +162,10 @@ export function createReasoningRouterExtension(): InlineExtension {
           return undefined;
         }
 
+        const prompt = promptText(event);
         let mode: RouterMode;
         if (state.setting === "auto") {
-          mode = state.resolved ?? classifyRouterMode(event.prompt);
+          mode = state.resolved ?? classifyRouterMode(prompt);
           if (!state.resolved) pi.appendEntry(RESOLVED_ENTRY, { mode });
         } else {
           mode = state.setting;
@@ -168,7 +179,7 @@ export function createReasoningRouterExtension(): InlineExtension {
             ? {
                 message: {
                   customType: "pi-web-router-guide",
-                  content: routingGuide(event.prompt),
+                  content: routingGuide(prompt),
                   display: false,
                   details: { mode },
                 },

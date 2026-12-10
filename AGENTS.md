@@ -184,7 +184,9 @@ Pi hardcodes its discovery list in `loadContextFileFromDir()` — `AGENTS.overri
 - `/api/skills/install` shells through `npx skills add ... --agent pi`; project installs run with the selected cwd.
 
 ### Pi 1.0 MCP and local previews
-- The four Pi runtime packages are pinned together at `1.0.0`. SDK sessions receive the `codemode`, `tool-search`, and `mcp` builtin factories explicitly; respect their tool exposure settings and the all-tools-off allow-list.
+- The four direct Pi runtime packages (`pi-agent-core`, `pi-ai`, `pi-coding-agent`, `pi-tui`) are pinned together at `1.9.0`; the SDK pulls `pi-codemode`, `pi-mcp`, `pi-schema`, and `pi-telemetry` transitively. SDK sessions receive the `codemode`, `tool-search`, and `mcp` builtin factories explicitly; respect their tool exposure settings and the all-tools-off allow-list.
+- Tool schemas come from `typebox` (`Type` is no longer re-exported by `pi-ai`). It is a pinned direct dependency at the SDK's exact version so both share one hoisted copy.
+- `before_agent_start` is a union now: `messageType: "user"` carries `prompt`, `messageType: "custom"` carries the injected `message`. Read prompt text through a narrowing helper instead of touching `.prompt`.
 - `/api/mcp` edits global or trusted-project `mcp.json`. Internal SDK MCP modules resolve from `getPackageDir()`; Vite's development runner does not support `import.meta.resolve`.
 - `/api/local/<port>/...` proxies loopback preview links. Every response carries a CSP sandbox without `allow-same-origin`; browser credentials and cookies stay outside the proxy boundary. Preserve the sandbox for active non-HTML documents too. Cookie login, origin storage, and some script-driven previews require a separate application origin.
 
