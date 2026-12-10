@@ -1153,8 +1153,8 @@ export function CodexSidebar({
 
       <div className="codex-sidebar-navigation">
       <section className="codex-sidebar-section codex-sidebar-recent">
-        <div className="codex-recent-section-header" style={{ display: "flex", alignItems: "center" }}>
-          <button type="button" className="codex-sidebar-section-heading" style={{ flex: "1 1 0", minWidth: 0 }} onClick={() => setRecentOpen((open) => !open)} aria-expanded={recentOpen}>
+        <div className="codex-recent-section-header">
+          <button type="button" className="codex-sidebar-section-heading" onClick={() => setRecentOpen((open) => !open)} aria-expanded={recentOpen}>
             <Chevron open={recentOpen} />
             <span>{t("sidebar.recent")}</span>
           </button>

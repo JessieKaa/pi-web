@@ -204,6 +204,11 @@ Pi hardcodes its discovery list in `loadContextFileFromDir()` — `AGENTS.overri
 - Consequence: `get_tools` lists no `mcp__*` tools until the session connects; `Settings › MCP` still shows the configured servers because it reads `mcp.json` directly.
 - `/api/local/<port>/...` proxies loopback preview links. Every response carries a CSP sandbox without `allow-same-origin`; browser credentials and cookies stay outside the proxy boundary. Preserve the sandbox for active non-HTML documents too. Cookie login, origin storage, and some script-driven previews require a separate application origin.
 
+### Recent section project labels
+- `lib/project-label.ts` owns the policy: `full` (a 28px heading above every group, the old layout), `short` (default — a single-session group renders **no** heading and the project name rides inline on the row; several sessions keep an 18px compact heading), `hidden` (no project names). Measured on the real catalogue: 8 groups × 1 session cost 606px with `full` and 382px with `short`.
+- The mode is browser-local (`pi-web:recent-project-label`) and **must be applied in a mount effect**, not a `useState` initializer, for the same hydration reason as the group tab. The header toggle cycles the three modes and stops propagation so it does not collapse the section.
+- The inline prefix is display only: `aria-label`, `title`, and search keep matching the full project label/path.
+
 ### Project groups and merged UI state
 - User UI state lives in one file, `~/.pi/agent/pi-web-ui-state.json` (`lib/ui-state.ts`): `sessionFlags` (starred/archived/pinnedRecent) and `projectGroups` (`{groups, members}`, keyed by `projectRoot ?? cwd`). The legacy `pi-web-session-flags.json` migrates once, then is deleted; `pi-web-projects.json` is untouched (keep its v1 shape so an older build still reads it).
 - Every replacing write keeps the previous contents in `~/.pi/agent/pi-web-backups/` (newest 20). `node scripts/restore-ui-state.mjs` lists them and `--restore [file]` puts one back, so a mistaken bulk write (a test script clearing groups) is recoverable.

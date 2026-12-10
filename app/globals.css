@@ -1213,14 +1213,17 @@ pre, code {
   min-height: 0;
   overflow: visible;
 }
-.codex-sidebar-recent .codex-sidebar-section-heading > span {
-  flex: 1;
+/* The Recent header holds two controls: the collapse button and the label-mode
+   toggle. The label truncates instead of pushing the toggle out of the rail. */
+.codex-recent-section-header { display: flex; align-items: center; gap: 2px; }
+.codex-recent-section-header > .codex-sidebar-section-heading { flex: 1 1 0; min-width: 0; }
+.codex-recent-section-header > .codex-sidebar-section-heading > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.codex-sidebar-recent .codex-sidebar-section-heading > button { flex: 0 0 auto; }
+.codex-recent-section-header > .codex-sidebar-icon-button { flex: 0 0 auto; }
 .codex-sidebar-recent > [role="list"] {
   min-height: 0;
   padding: 6px 8px 4px;
@@ -1256,14 +1259,16 @@ pre, code {
 .codex-recent-project-prefix {
   position: relative;
   flex: 0 0 auto;
-  max-width: 72px;
+  /* Narrow enough that the session title keeps a readable share of a 260px
+     rail; the full name stays on the title attribute. */
+  max-width: 56px;
   margin-right: 4px;
   padding-right: 8px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-dim);
-  font-size: var(--text-meta);
+  font-size: calc(var(--text-meta) * 0.92);
   font-weight: 500;
 }
 .codex-recent-project-prefix::after { content: "·"; position: absolute; right: 0; margin-left: 4px; color: var(--text-dim); }

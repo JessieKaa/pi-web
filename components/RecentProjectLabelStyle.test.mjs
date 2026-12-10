@@ -22,21 +22,23 @@ test("Recent project headings retain full size and offer compact styling", () =>
 
 test("Recent prefix truncates and keeps its separator", () => {
   const prefix = rule(".codex-recent-project-prefix");
-  assert.match(prefix, /max-width:\s*72px\s*;/);
+  assert.match(prefix, /max-width:\s*56px\s*;/);
   assert.match(prefix, /text-overflow:\s*ellipsis\s*;/);
   assert.match(rule(".codex-recent-project-prefix::after"), /content:\s*["']·["']/);
 });
 
 test("Recent header label and button flex rules are scoped", () => {
-  const label = rule(".codex-sidebar-recent .codex-sidebar-section-heading > span");
-  for (const declaration of [/flex:\s*1\s*;/, /min-width:\s*0\s*;/, /overflow:\s*hidden\s*;/, /text-overflow:\s*ellipsis\s*;/, /white-space:\s*nowrap\s*;/]) assert.match(label, declaration);
-  assert.match(rule(".codex-sidebar-recent .codex-sidebar-section-heading > button"), /flex:\s*0 0 auto/);
+  const label = rule(".codex-recent-section-header > .codex-sidebar-section-heading > span");
+  // The label itself truncates; the width lives on its flexed button.
+  for (const declaration of [/min-width:\s*0\s*;/, /overflow:\s*hidden\s*;/, /text-overflow:\s*ellipsis\s*;/, /white-space:\s*nowrap\s*;/]) assert.match(label, declaration);
+  assert.match(rule(".codex-recent-section-header > .codex-sidebar-section-heading"), /flex:\s*1 1 0/);
+  assert.match(rule(".codex-recent-section-header > .codex-sidebar-icon-button"), /flex:\s*0 0 auto/);
 });
 
 test("new Recent rules do not hardcode hex colors", () => {
   for (const selector of [
-    ".codex-sidebar-recent .codex-sidebar-section-heading > span",
-    ".codex-sidebar-recent .codex-sidebar-section-heading > button",
+    ".codex-recent-section-header > .codex-sidebar-section-heading > span",
+    ".codex-recent-section-header > .codex-sidebar-icon-button",
     '.codex-recent-project-heading[data-compact="true"]',
     '.codex-recent-project-heading[data-compact="true"] svg',
     ".codex-recent-project-prefix",
