@@ -74,15 +74,16 @@ test("PUT accepts partial updates and preserves the other mode", async () => {
   assert.deepEqual(stored(), { steeringMode: "one-at-a-time", followUpMode: "one-at-a-time" });
 });
 
-test("GET and PUT use optional cwd for project overrides while persisting globally", async () => {
+test("a project override never masks the global value this control reads and writes", async () => {
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ steeringMode: "one-at-a-time", followUpMode: "one-at-a-time" }));
   mkdirSync(join(cwd, ".pi"));
   writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({ steeringMode: "all" }));
   try {
-    assert.deepEqual(await (await route.GET(request("GET"))).json(), { steeringMode: "all", followUpMode: "one-at-a-time" });
-    const response = await route.PUT(request("PUT", { steeringMode: "one-at-a-time", followUpMode: "all" }));
+    assert.deepEqual(await (await route.GET(request("GET"))).json(), { steeringMode: "one-at-a-time", followUpMode: "one-at-a-time" });
+    const response = await route.PUT(request("PUT", { steeringMode: "all", followUpMode: "all" }));
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { steeringMode: "all", followUpMode: "all", sessions: 0 });
-    assert.deepEqual(stored(), { steeringMode: "one-at-a-time", followUpMode: "all" });
+    assert.deepEqual(stored(), { steeringMode: "all", followUpMode: "all" });
   } finally {
     rmSync(join(cwd, ".pi"), { recursive: true });
   }
@@ -96,16 +97,20 @@ test("the route enforces request security and JSON content type", async () => {
   assert.equal((await route.PUT(request("PUT", { steeringMode: "all" }, { "Content-Type": "text/plain" }))).status, 415);
 });
 
-test("RPC helpers prefer live settings, update every live session, and skip dead wrappers", async () => {
+test("RPC helpers read the global layer, update every live session, and skip dead wrappers", async () => {
   const calls = [];
-  const modes = { steeringMode: "one-at-a-time", followUpMode: "all" };
+  const globalSettings = { steeringMode: "one-at-a-time", followUpMode: "all" };
   const previousRegistry = globalThis.__piSessions;
   const live = (id) => ({
     isAlive: () => true,
     inner: {
-      settingsManager: { getSteeringMode: () => modes.steeringMode, getFollowUpMode: () => modes.followUpMode },
-      setSteeringMode: (mode) => { calls.push([id, "steering", mode]); modes.steeringMode = mode; },
-      setFollowUpMode: (mode) => { calls.push([id, "follow-up", mode]); modes.followUpMode = mode; },
+      settingsManager: {
+        getGlobalSettings: () => ({ ...globalSettings }),
+        flush: async () => {},
+        drainErrors: () => [],
+      },
+      setSteeringMode: (mode) => { calls.push([id, "steering", mode]); globalSettings.steeringMode = mode; },
+      setFollowUpMode: (mode) => { calls.push([id, "follow-up", mode]); globalSettings.followUpMode = mode; },
     },
   });
   globalThis.__piSessions = new Map([
@@ -114,8 +119,8 @@ test("RPC helpers prefer live settings, update every live session, and skip dead
   ]);
   try {
     const { applyRpcQueueModes, getRpcQueueModes } = await jiti.import("@/lib/rpc-manager.ts");
-    assert.deepEqual(getRpcQueueModes(cwd), modes);
-    assert.equal(applyRpcQueueModes({ steeringMode: "all" }, cwd), 2);
+    assert.deepEqual(getRpcQueueModes(cwd), globalSettings);
+    assert.deepEqual(await applyRpcQueueModes({ steeringMode: "all" }, cwd), { sessions: 2, errors: [] });
     assert.deepEqual(calls, [["first", "steering", "all"], ["second", "steering", "all"]]);
     assert.equal(getRpcQueueModes().followUpMode, "all", "partial updates do not touch the other mode");
     calls.length = 0;
@@ -126,6 +131,30 @@ test("RPC helpers prefer live settings, update every live session, and skip dead
       ["first", "steering", "one-at-a-time"], ["first", "follow-up", "one-at-a-time"],
       ["second", "steering", "one-at-a-time"], ["second", "follow-up", "one-at-a-time"],
     ]);
+  } finally {
+    if (previousRegistry === undefined) delete globalThis.__piSessions;
+    else globalThis.__piSessions = previousRegistry;
+  }
+});
+
+test("PUT reports a storage failure instead of claiming success", async () => {
+  const previousRegistry = globalThis.__piSessions;
+  globalThis.__piSessions = new Map([["broken", {
+    isAlive: () => true,
+    inner: {
+      settingsManager: {
+        getGlobalSettings: () => ({ steeringMode: "one-at-a-time", followUpMode: "one-at-a-time" }),
+        flush: async () => {},
+        drainErrors: () => [{ scope: "global", error: new Error("EACCES: settings not writable") }],
+      },
+      setSteeringMode: () => {},
+      setFollowUpMode: () => {},
+    },
+  }]]);
+  try {
+    const response = await route.PUT(request("PUT", { steeringMode: "all" }));
+    assert.equal(response.status, 500);
+    assert.match((await response.json()).error, /EACCES/);
   } finally {
     if (previousRegistry === undefined) delete globalThis.__piSessions;
     else globalThis.__piSessions = previousRegistry;

@@ -49,7 +49,7 @@ test("custom model config exposes model headers and supportsDeveloperRole compat
   assert.match(source, /setCompatBool\(model, "supportsDeveloperRole", v\)/);
 });
 
-test("model sampling parameters stay a validated local draft until explicitly applied", () => {
+test("model sampling parameters apply valid edits and keep invalid text out of the draft", () => {
   const modelDetail = source.slice(
     source.indexOf("function ModelDetail"),
     source.indexOf("// ── OAuth detail"),
@@ -57,16 +57,22 @@ test("model sampling parameters stay a validated local draft until explicitly ap
   assert.match(modelDetail, /formatSamplingParams\(model\.samplingParams\)/);
   assert.match(modelDetail, /parseSamplingParamsDraft\(samplingParamsDraft\)/);
   assert.match(modelDetail, /<textarea[\s\S]*?value=\{samplingParamsDraft\}/);
-  assert.match(modelDetail, /onChange=\{\(event\) => setSamplingParamsDraft\(event\.target\.value\)\}/);
+  assert.match(modelDetail, /onChange=\{\(event\) => changeSamplingParams\(event\.target\.value\)\}/);
   assert.match(modelDetail, /!samplingParamsResult\.ok && t\("models\.samplingParamsInvalid"\)/);
-  assert.match(modelDetail, /disabled=\{!samplingParamsChanged\}/);
-  assert.match(modelDetail, /onClick=\{applySamplingParams\}/);
-  assert.match(modelDetail, /if \(!samplingParamsResult\.ok \|\| !samplingParamsChanged\) return/);
-  assert.match(modelDetail, /const nextModel = \{ \.\.\.model, samplingParams: value \}/);
-  assert.match(modelDetail, /if \(value === undefined\) delete nextModel\.samplingParams/);
+  assert.match(modelDetail, /const result = parseSamplingParamsDraft\(text\)/);
+  assert.match(modelDetail, /if \(!result\.ok\) return/);
+  assert.match(modelDetail, /const nextModel = \{ \.\.\.model, samplingParams: result\.value \}/);
+  assert.match(modelDetail, /if \(result\.value === undefined\) delete nextModel\.samplingParams/);
   assert.match(modelDetail, /onChange\(nextModel\)/);
-  assert.match(modelDetail, /setSamplingParamsDraft\(samplingParamsText\)/);
+  // Only external model changes re-sync the textarea.
+  assert.match(modelDetail, /if \(samplingParamsText === appliedSamplingParamsRef\.current\) return/);
   assert.ok(modelDetail.indexOf("<textarea") > modelDetail.indexOf("{advancedOpen &&"));
+});
+
+test("a pending sampling-parameters draft participates in the unsaved-changes guard", () => {
+  assert.match(source, /const dirty = isModelsConfigDirty\(baselineConfig, config\) \|\| samplingDraftDirty/);
+  assert.match(source, /onDraftDirtyChange=\{setSamplingDraftDirty\}/);
+  assert.match(source, /onDraftDirtyChange\?\.\(samplingDraftDirty\)/);
 });
 
 test("disabling the developer role writes an explicit false override", () => {
@@ -230,7 +236,7 @@ test("ModelsConfig is a Settings-only master-detail surface", () => {
 test("initial load stores both baseline and draft, and Save reloads the normalized document", () => {
   assert.match(source, /setBaselineConfig\(normalized\);/);
   assert.match(source, /setConfig\(normalized\);/);
-  assert.match(source, /const dirty = isModelsConfigDirty\(baselineConfig, config\);/);
+  assert.match(source, /const dirty = isModelsConfigDirty\(baselineConfig, config\) \|\| samplingDraftDirty;/);
   assert.match(source, /\/\/ The server normalizes the document/);
   assert.match(source, /applySavedModelsConfig\(config, configRef\.current, normalized\)/);
   assert.match(source, /disabled=\{!dirty \|\| saving \|\| savedOk\}/);

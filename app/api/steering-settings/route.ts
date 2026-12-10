@@ -32,10 +32,10 @@ export async function PUT(req: Request) {
   try {
     const { applyRpcQueueModes, getRpcQueueModes } = await import("@/lib/rpc-manager");
     const cwd = optionalCwd(req);
-    const sessions = applyRpcQueueModes(modes, cwd);
-    // SDK setters queue synchronous file writes on a promise chain. Let it drain
-    // before re-reading through a fresh SettingsManager when no session is live.
-    if (sessions === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+    const { sessions, errors } = await applyRpcQueueModes(modes, cwd);
+    if (errors.length > 0) {
+      return Response.json({ error: `Could not save queue modes: ${errors.join("; ")}` }, { status: 500 });
+    }
     return Response.json({ ...getRpcQueueModes(cwd), sessions });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });

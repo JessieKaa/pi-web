@@ -23,3 +23,15 @@ export function parseQueueModeUpdate(body: unknown):
   }
   return update;
 }
+
+/**
+ * A global Pi setting, so resolve it from the global layer only. Project-scoped
+ * overrides are a separate concern and must not mask what this control shows.
+ */
+export function queueModesFromGlobal(settings: { steeringMode?: QueueMode; followUpMode?: QueueMode }):
+  { steeringMode: QueueMode; followUpMode: QueueMode } {
+  return {
+    steeringMode: parseQueueMode(settings.steeringMode) ?? "one-at-a-time",
+    followUpMode: parseQueueMode(settings.followUpMode) ?? "one-at-a-time",
+  };
+}

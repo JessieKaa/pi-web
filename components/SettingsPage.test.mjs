@@ -156,9 +156,17 @@ test("general chat settings load and optimistically save both accessible queue c
 test("chat queue labels are appended in a separated block in both locales", () => {
   const keys = ["queueModesDescription", "steeringMode", "steeringModeDescription", "followUpMode", "followUpModeDescription", "queueModeOneAtATime", "queueModeAll", "queueModesLoadFailed", "queueModesSaveFailed", "queueModesRetry"];
   for (const messages of [messagesEn, messagesZh]) {
-    for (const key of keys) assert.ok(messages.includes(`"settings.${key}":`), `missing settings.${key}`);
-    assert.match(messages, /"mcp.saveFailed":[^\n]+\n\n    \/\/[^\n]+\n    "settings.queueModesDescription":/);
-    assert.match(messages, /"settings.queueModesRetry":[^\n]+\n  \},\n\};\s*$/);
+    // The block stays contiguous and ordered, but other features may append
+    // their own blocks before or after it, so do not anchor to file position.
+    const start = messages.indexOf('"settings.queueModesDescription":');
+    const endKey = '"settings.queueModesRetry":';
+    const end = messages.indexOf(endKey);
+    assert.ok(start > 0 && end > start, "queue mode block is missing");
+    const blockKeys = [...messages.slice(start, end + endKey.length)
+      .matchAll(/"settings\.([A-Za-z]+)":/g)].map((match) => match[1]);
+    assert.deepEqual(blockKeys, keys);
+    const before = messages.slice(Math.max(0, start - 160), start);
+    assert.match(before, /\/\/[^\n]*\n\s*$/, "queue mode block needs its comment header");
   }
 });
 

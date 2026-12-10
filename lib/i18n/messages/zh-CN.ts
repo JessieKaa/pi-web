@@ -854,9 +854,8 @@ export const zhCNLocale: LocalePlugin = {
 
     // samplingParams
     "models.samplingParams": "采样参数（JSON）",
-    "models.samplingParamsHelp": "扁平的请求参数，例如 {\"service_tier\":\"priority\"}。留空可移除。先应用到草稿，再点击保存以写入配置。",
+    "models.samplingParamsHelp": "扁平的请求参数，例如 {\"service_tier\":\"priority\"}。无效的 JSON 不会被应用；留空可移除。",
     "models.samplingParamsInvalid": "请输入 JSON 对象，键不能为空，值只能是字符串、有限数字或布尔值。",
-    "models.samplingParamsApply": "应用采样参数",
     // 聊天队列投递模式（Pi 全局设置）。
     "settings.queueModesDescription": "选择队列消息的投递方式。更改会应用于所有运行中的会话，并保存到 Pi 设置。",
     "settings.steeringMode": "引导消息",

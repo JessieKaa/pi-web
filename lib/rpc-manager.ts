@@ -1,7 +1,7 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { createAgentSessionFromServices, createAgentSessionServices, createCodemodeExtension, createMcpExtension, createToolSearchExtension, getAgentDir, initTheme, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import type { CacheWarmingMode } from "@earendil-works/pi-coding-agent";
-import type { QueueMode } from "./queue-modes";
+import { queueModesFromGlobal, type QueueMode } from "./queue-modes";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
 import { existsSync, realpathSync, writeFileSync } from "fs";
@@ -1929,35 +1929,49 @@ export function applyRpcCacheWarmingMode(mode: CacheWarmingMode, cwd?: string): 
   return applied;
 }
 
-/** Pi-wide queue delivery modes; cwd only affects project-level overrides. */
+/**
+ * Pi-wide queue delivery modes. Read the global layer only: this control writes
+ * global settings, so a project override must not mask the value it shows.
+ */
 export function getRpcQueueModes(cwd?: string): { steeringMode: QueueMode; followUpMode: QueueMode } {
   const registry = globalThis.__piSessions;
   for (const wrapper of registry?.values() ?? []) {
     if (!wrapper.isAlive()) continue;
-    return {
-      steeringMode: wrapper.inner.settingsManager.getSteeringMode(),
-      followUpMode: wrapper.inner.settingsManager.getFollowUpMode(),
-    };
+    return queueModesFromGlobal(wrapper.inner.settingsManager.getGlobalSettings());
   }
   const settings = SettingsManager.create(cwd ?? process.cwd(), getAgentDir());
-  return { steeringMode: settings.getSteeringMode(), followUpMode: settings.getFollowUpMode() };
+  return queueModesFromGlobal(settings.getGlobalSettings());
 }
 
-/** Persist the supplied modes and apply them to every live session. */
-export function applyRpcQueueModes(modes: { steeringMode?: QueueMode; followUpMode?: QueueMode }, cwd?: string): number {
+/**
+ * Persist the supplied modes, apply them to every live session, and wait for the
+ * SDK's queued writes so real storage failures surface instead of reporting success.
+ */
+export async function applyRpcQueueModes(
+  modes: { steeringMode?: QueueMode; followUpMode?: QueueMode },
+  cwd?: string,
+): Promise<{ sessions: number; errors: string[] }> {
+  const managers = new Set<SettingsManager>();
   let applied = 0;
   for (const wrapper of getRegistry().values()) {
     if (!wrapper.isAlive()) continue;
     if (modes.steeringMode !== undefined) wrapper.inner.setSteeringMode(modes.steeringMode);
     if (modes.followUpMode !== undefined) wrapper.inner.setFollowUpMode(modes.followUpMode);
+    managers.add(wrapper.inner.settingsManager);
     applied += 1;
   }
   if (applied === 0) {
     const settings = SettingsManager.create(cwd ?? process.cwd(), getAgentDir());
     if (modes.steeringMode !== undefined) settings.setSteeringMode(modes.steeringMode);
     if (modes.followUpMode !== undefined) settings.setFollowUpMode(modes.followUpMode);
+    managers.add(settings);
   }
-  return applied;
+  const errors: string[] = [];
+  for (const manager of managers) {
+    await manager.flush();
+    for (const error of manager.drainErrors()) errors.push(error.error.message);
+  }
+  return { sessions: applied, errors };
 }
 
 /** Global image auto-resize. Project overrides stay out of this switch. */

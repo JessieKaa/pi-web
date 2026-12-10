@@ -761,12 +761,14 @@ function ModelDetail({
   model,
   onChange,
   onDelete,
+  onDraftDirtyChange,
 }: {
   providerName: string;
   provider: ProviderEntry;
   model: ModelEntry;
   onChange: (m: ModelEntry) => void;
   onDelete: () => void;
+  onDraftDirtyChange?: (dirty: boolean) => void;
 }) {
   const [testState, setTestState] = useState<ModelTestState>({ phase: "idle" });
   const { t } = useI18n();
@@ -777,22 +779,36 @@ function ModelDetail({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const samplingParamsText = formatSamplingParams(model.samplingParams);
   const [samplingParamsDraft, setSamplingParamsDraft] = useState(samplingParamsText);
+  const appliedSamplingParamsRef = useRef(samplingParamsText);
   const samplingParamsResult = useMemo(() => parseSamplingParamsDraft(samplingParamsDraft), [samplingParamsDraft]);
-  const samplingParamsChanged = samplingParamsResult.ok
-    && formatSamplingParams(samplingParamsResult.value) !== samplingParamsText;
 
+  // Re-sync only on external changes (discard, reload, another model's save).
   useEffect(() => {
+    if (samplingParamsText === appliedSamplingParamsRef.current) return;
+    appliedSamplingParamsRef.current = samplingParamsText;
     setSamplingParamsDraft(samplingParamsText);
   }, [samplingParamsText]);
 
-  const applySamplingParams = () => {
-    if (!samplingParamsResult.ok || !samplingParamsChanged) return;
-    const { value } = samplingParamsResult;
-    const nextModel = { ...model, samplingParams: value };
-    if (value === undefined) delete nextModel.samplingParams;
+  // Valid edits reach the draft immediately, like every other model field, so
+  // the Settings unsaved-changes guard sees them. Invalid text stays local.
+  const changeSamplingParams = (text: string) => {
+    setSamplingParamsDraft(text);
+    const result = parseSamplingParamsDraft(text);
+    if (!result.ok) return;
+    const nextText = formatSamplingParams(result.value);
+    if (nextText === appliedSamplingParamsRef.current) return;
+    appliedSamplingParamsRef.current = nextText;
+    const nextModel = { ...model, samplingParams: result.value };
+    if (result.value === undefined) delete nextModel.samplingParams;
     onChange(nextModel);
-    setSamplingParamsDraft(formatSamplingParams(value));
   };
+
+  const samplingDraftDirty = !samplingParamsResult.ok
+    || formatSamplingParams(samplingParamsResult.value) !== samplingParamsText;
+  useEffect(() => {
+    onDraftDirtyChange?.(samplingDraftDirty);
+  }, [onDraftDirtyChange, samplingDraftDirty]);
+  useEffect(() => () => onDraftDirtyChange?.(false), [onDraftDirtyChange]);
   const catalogRequestIdRef = useRef(0);
   const catalogUndoRef = useRef<ModelEntry | null>(null);
   const costTemplateRef = useRef(model.cost);
@@ -1201,7 +1217,7 @@ function ModelDetail({
                 aria-describedby="model-sampling-params-help model-sampling-params-error"
                 aria-invalid={!samplingParamsResult.ok}
                 value={samplingParamsDraft}
-                onChange={(event) => setSamplingParamsDraft(event.target.value)}
+                onChange={(event) => changeSamplingParams(event.target.value)}
                 rows={5}
                 placeholder={'{ "service_tier": "priority" }'}
                 spellCheck={false}
@@ -1214,19 +1230,6 @@ function ModelDetail({
               <span id="model-sampling-params-error" aria-live="polite" style={{ fontSize: "var(--text-meta)", color: "var(--error)" }}>
                 {!samplingParamsResult.ok && t("models.samplingParamsInvalid")}
               </span>
-              <button
-                type="button"
-                onClick={applySamplingParams}
-                disabled={!samplingParamsChanged}
-                style={{
-                  alignSelf: "flex-start", height: 28, padding: "0 10px", border: "1px solid var(--border)", borderRadius: 5,
-                  background: "var(--bg-panel)", fontSize: "var(--text-meta)",
-                  color: samplingParamsChanged ? "var(--text-muted)" : "var(--text-dim)",
-                  cursor: samplingParamsChanged ? "pointer" : "not-allowed",
-                }}
-              >
-                {t("models.samplingParamsApply")}
-              </button>
             </Field>
 
             <Field label={t("models.apiOverride")}>
@@ -2092,7 +2095,8 @@ export function ModelsConfig({ onControllerChange }: ModelsConfigProps) {
 
   // Draft protection: any unsaved custom edit blocks leaving Models, closing
   // Settings, and page reload until explicitly discarded.
-  const dirty = isModelsConfigDirty(baselineConfig, config);
+  const [samplingDraftDirty, setSamplingDraftDirty] = useState(false);
+  const dirty = isModelsConfigDirty(baselineConfig, config) || samplingDraftDirty;
 
   const discard = useCallback(() => {
     if (!baselineConfig) {
@@ -2206,6 +2210,7 @@ export function ModelsConfig({ onControllerChange }: ModelsConfigProps) {
         model={model}
         onChange={(m) => updateModel(selection.providerName, selection.index, m)}
         onDelete={() => requestDelete({ type: "model", providerName: selection.providerName, index: selection.index })}
+        onDraftDirtyChange={setSamplingDraftDirty}
       />
     );
   })();
