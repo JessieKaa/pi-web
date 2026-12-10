@@ -1,4 +1,4 @@
-import { assignGroup, GROUP_ID_PATTERN, isAbsoluteProjectPath, MAX_GROUP_NAME_LENGTH, MAX_PROJECT_GROUPS, normalizeProjectGroups, removeGroup } from "@/lib/project-groups";
+import { assignGroup, GROUP_ID_PATTERN, isAbsoluteProjectPath, MAX_GROUP_NAME_LENGTH, MAX_PROJECT_GROUPS, normalizeProjectGroups, removeGroup, type ProjectGroups } from "@/lib/project-groups";
 import { readUiState, updateUiState } from "@/lib/ui-state";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 
@@ -21,12 +21,30 @@ export async function PUT(req: Request) {
     if (!isRecord(group) || typeof group.id !== "string" || !GROUP_ID_PATTERN.test(group.id) || ids.has(group.id) || typeof group.name !== "string" || !group.name.trim() || group.name.trim().length > MAX_GROUP_NAME_LENGTH || !Number.isInteger(group.order)) return bad("Invalid group");
     ids.add(group.id);
   }
+  const expected = body.expectedGroupIds;
+  if (expected !== undefined && (!Array.isArray(expected) || expected.some((id) => typeof id !== "string"))) {
+    return bad("expectedGroupIds must be an array of group ids");
+  }
   try {
     const groups = body.groups;
-    return Response.json(await updateUiState(state => {
+    const result = await updateUiState<'conflict' | ProjectGroups>((state) => {
+      if (expected !== undefined) {
+        const current = state.projectGroups.groups.map((group) => group.id).sort();
+        const seen = [...new Set(expected as string[])].sort();
+        // A full-array replace from a stale editor would silently drop groups
+        // another browser created (and their memberships). Refuse it and let the
+        // caller rebase on the state in this response.
+        if (current.length !== seen.length || current.some((id, index) => id !== seen[index])) {
+          return { state, result: "conflict" };
+        }
+      }
       const projectGroups = normalizeProjectGroups({ groups, members: state.projectGroups.members });
       return { state: { ...state, projectGroups }, result: projectGroups };
-    }));
+    });
+    if (result === "conflict") {
+      return Response.json({ error: "Groups changed in another session", ...readUiState().projectGroups }, { status: 409 });
+    }
+    return Response.json(result);
   } catch (error) { return failed(error); }
 }
 export async function PATCH(req: Request) {

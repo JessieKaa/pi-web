@@ -5124,3 +5124,13 @@ span.subagent-tree-disclosure { cursor: default; }
 .codex-group-tab-add:disabled, .codex-group-tab-menu:disabled { opacity: 0.5; cursor: default; }
 .codex-group-tab-menu { border: 0; padding: 0 2px; color: var(--text-muted); background: transparent; cursor: pointer; }
 .codex-group-tab-rename { flex: 0 0 auto; width: 100px; min-width: 0; height: 24px; padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; color: var(--text); background: var(--bg); }
+
+.codex-group-error {
+  margin: 4px 8px 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-size: var(--text-meta);
+}

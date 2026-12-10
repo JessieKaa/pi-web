@@ -20,10 +20,10 @@ import { Route as ApiMcpRouteImport } from './routes/api/mcp'
 import { Route as ApiModelsRouteImport } from './routes/api/models'
 import { Route as ApiModelsConfigRouteImport } from './routes/api/models-config'
 import { Route as ApiPluginsRouteImport } from './routes/api/plugins'
+import { Route as ApiProjectGroupsRouteImport } from './routes/api/project-groups'
 import { Route as ApiProjectTrustRouteImport } from './routes/api/project-trust'
 import { Route as ApiProjectsRouteImport } from './routes/api/projects'
 import { Route as ApiRemoteAccessRouteImport } from './routes/api/remote-access'
-import { Route as ApiProjectGroupsRouteImport } from './routes/api/project-groups'
 import { Route as ApiSessionFlagsRouteImport } from './routes/api/session-flags'
 import { Route as ApiSessionsRouteImport } from './routes/api/sessions'
 import { Route as ApiSkillsRouteImport } from './routes/api/skills'
@@ -123,6 +123,11 @@ const ApiPluginsRoute = ApiPluginsRouteImport.update({
   path: '/api/plugins',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiProjectGroupsRoute = ApiProjectGroupsRouteImport.update({
+  id: '/api/project-groups',
+  path: '/api/project-groups',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiProjectTrustRoute = ApiProjectTrustRouteImport.update({
   id: '/api/project-trust',
   path: '/api/project-trust',
@@ -136,11 +141,6 @@ const ApiProjectsRoute = ApiProjectsRouteImport.update({
 const ApiRemoteAccessRoute = ApiRemoteAccessRouteImport.update({
   id: '/api/remote-access',
   path: '/api/remote-access',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiProjectGroupsRoute = ApiProjectGroupsRouteImport.update({
-  id: '/api/project-groups',
-  path: '/api/project-groups',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSessionFlagsRoute = ApiSessionFlagsRouteImport.update({
@@ -375,10 +375,10 @@ export interface FileRoutesByFullPath {
   '/api/models': typeof ApiModelsRouteWithChildren
   '/api/models-config': typeof ApiModelsConfigRouteWithChildren
   '/api/plugins': typeof ApiPluginsRoute
+  '/api/project-groups': typeof ApiProjectGroupsRoute
   '/api/project-trust': typeof ApiProjectTrustRoute
   '/api/projects': typeof ApiProjectsRoute
   '/api/remote-access': typeof ApiRemoteAccessRoute
-  '/api/project-groups': typeof ApiProjectGroupsRoute
   '/api/session-flags': typeof ApiSessionFlagsRoute
   '/api/sessions': typeof ApiSessionsRouteWithChildren
   '/api/skills': typeof ApiSkillsRouteWithChildren
@@ -435,10 +435,10 @@ export interface FileRoutesByTo {
   '/api/models': typeof ApiModelsRouteWithChildren
   '/api/models-config': typeof ApiModelsConfigRouteWithChildren
   '/api/plugins': typeof ApiPluginsRoute
+  '/api/project-groups': typeof ApiProjectGroupsRoute
   '/api/project-trust': typeof ApiProjectTrustRoute
   '/api/projects': typeof ApiProjectsRoute
   '/api/remote-access': typeof ApiRemoteAccessRoute
-  '/api/project-groups': typeof ApiProjectGroupsRoute
   '/api/session-flags': typeof ApiSessionFlagsRoute
   '/api/sessions': typeof ApiSessionsRouteWithChildren
   '/api/skills': typeof ApiSkillsRouteWithChildren
@@ -496,10 +496,10 @@ export interface FileRoutesById {
   '/api/models': typeof ApiModelsRouteWithChildren
   '/api/models-config': typeof ApiModelsConfigRouteWithChildren
   '/api/plugins': typeof ApiPluginsRoute
+  '/api/project-groups': typeof ApiProjectGroupsRoute
   '/api/project-trust': typeof ApiProjectTrustRoute
   '/api/projects': typeof ApiProjectsRoute
   '/api/remote-access': typeof ApiRemoteAccessRoute
-  '/api/project-groups': typeof ApiProjectGroupsRoute
   '/api/session-flags': typeof ApiSessionFlagsRoute
   '/api/sessions': typeof ApiSessionsRouteWithChildren
   '/api/skills': typeof ApiSkillsRouteWithChildren
@@ -558,10 +558,10 @@ export interface FileRouteTypes {
     | '/api/models'
     | '/api/models-config'
     | '/api/plugins'
+    | '/api/project-groups'
     | '/api/project-trust'
     | '/api/projects'
     | '/api/remote-access'
-    | '/api/project-groups'
     | '/api/session-flags'
     | '/api/sessions'
     | '/api/skills'
@@ -618,10 +618,10 @@ export interface FileRouteTypes {
     | '/api/models'
     | '/api/models-config'
     | '/api/plugins'
+    | '/api/project-groups'
     | '/api/project-trust'
     | '/api/projects'
     | '/api/remote-access'
-    | '/api/project-groups'
     | '/api/session-flags'
     | '/api/sessions'
     | '/api/skills'
@@ -678,10 +678,10 @@ export interface FileRouteTypes {
     | '/api/models'
     | '/api/models-config'
     | '/api/plugins'
+    | '/api/project-groups'
     | '/api/project-trust'
     | '/api/projects'
     | '/api/remote-access'
-    | '/api/project-groups'
     | '/api/session-flags'
     | '/api/sessions'
     | '/api/skills'
@@ -739,10 +739,10 @@ export interface RootRouteChildren {
   ApiModelsRoute: typeof ApiModelsRouteWithChildren
   ApiModelsConfigRoute: typeof ApiModelsConfigRouteWithChildren
   ApiPluginsRoute: typeof ApiPluginsRoute
+  ApiProjectGroupsRoute: typeof ApiProjectGroupsRoute
   ApiProjectTrustRoute: typeof ApiProjectTrustRoute
   ApiProjectsRoute: typeof ApiProjectsRoute
   ApiRemoteAccessRoute: typeof ApiRemoteAccessRoute
-  ApiProjectGroupsRoute: typeof ApiProjectGroupsRoute
   ApiSessionFlagsRoute: typeof ApiSessionFlagsRoute
   ApiSessionsRoute: typeof ApiSessionsRouteWithChildren
   ApiSkillsRoute: typeof ApiSkillsRouteWithChildren
@@ -848,6 +848,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPluginsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/project-groups': {
+      id: '/api/project-groups'
+      path: '/api/project-groups'
+      fullPath: '/api/project-groups'
+      preLoaderRoute: typeof ApiProjectGroupsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/project-trust': {
       id: '/api/project-trust'
       path: '/api/project-trust'
@@ -867,13 +874,6 @@ declare module '@tanstack/react-router' {
       path: '/api/remote-access'
       fullPath: '/api/remote-access'
       preLoaderRoute: typeof ApiRemoteAccessRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/project-groups': {
-      id: '/api/project-groups'
-      path: '/api/project-groups'
-      fullPath: '/api/project-groups'
-      preLoaderRoute: typeof ApiProjectGroupsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/session-flags': {
@@ -1302,10 +1302,10 @@ const rootRouteChildren: RootRouteChildren = {
   ApiModelsRoute: ApiModelsRouteWithChildren,
   ApiModelsConfigRoute: ApiModelsConfigRouteWithChildren,
   ApiPluginsRoute: ApiPluginsRoute,
+  ApiProjectGroupsRoute: ApiProjectGroupsRoute,
   ApiProjectTrustRoute: ApiProjectTrustRoute,
   ApiProjectsRoute: ApiProjectsRoute,
   ApiRemoteAccessRoute: ApiRemoteAccessRoute,
-  ApiProjectGroupsRoute: ApiProjectGroupsRoute,
   ApiSessionFlagsRoute: ApiSessionFlagsRoute,
   ApiSessionsRoute: ApiSessionsRouteWithChildren,
   ApiSkillsRoute: ApiSkillsRouteWithChildren,

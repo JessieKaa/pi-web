@@ -31,14 +31,21 @@ test("add is disabled at the limit", () => {
   assert.match(render({ maxGroups: 1 }), /class="codex-group-tab-add"[^>]*disabled=""/);
 });
 test("translations, styles, and dialog implementation are present", async () => {
-  const keys = ["groupAll", "groupNew", "groupRename", "groupDelete", "groupDeleteConfirm", "groupNamePlaceholder", "groupLimit", "groupMenu", "groupMoveLeft", "groupMoveRight", "groupRunning", "groupUnread", "groupAssigned", "groupUngrouped"];
+  const keys = ["groupAll", "groupNew", "groupRename", "groupDelete", "groupDeleteConfirm", "groupNamePlaceholder", "groupLimit", "groupMenu", "groupMoveLeft", "groupMoveRight", "groupRunning", "groupUnread", "groupAssigned", "groupUngrouped", "groupLoadFailed", "groupSaveFailed", "groupChangedElsewhere"];
   for (const locale of ["en", "zh-CN"]) {
     const source = await readFile(new URL(`../lib/i18n/messages/${locale}.ts`, import.meta.url), "utf8");
     for (const key of keys) assert.ok(source.includes(`"sidebar.${key}"`), `${locale}: ${key}`);
   }
   const css = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
-  for (const name of ["codex-group-tabs", "codex-group-tab", "codex-group-tab-count", "codex-group-tab-dot", "codex-group-tab-add", "codex-group-tab-menu", "codex-group-tab-rename"]) assert.ok(css.includes(`.${name}`));
+  for (const name of ["codex-group-tabs", "codex-group-tab", "codex-group-tab-count", "codex-group-tab-dot", "codex-group-tab-add", "codex-group-tab-menu", "codex-group-tab-rename", "codex-group-error"]) assert.ok(css.includes(`.${name}`));
   assert.ok(css.includes('.codex-group-tab[data-active="true"]'));
   const source = await readFile(new URL("./ProjectGroupTabs.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(source, /window\.confirm/);
+});
+
+test("the inline name editor respects the shared limit and the menu takes focus", async () => {
+  const source = await readFile(new URL("./ProjectGroupTabs.tsx", import.meta.url), "utf8");
+  assert.match(source, /maxLength=\{MAX_GROUP_NAME_LENGTH\}/);
+  assert.match(source, /requestAnimationFrame\(\(\) => \{\s*menuRef\.current\?\.querySelector/);
+  assert.match(source, /\["ArrowDown", "ArrowUp", "Home", "End"\]/);
 });

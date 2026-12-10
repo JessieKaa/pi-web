@@ -927,7 +927,7 @@ export const enLocale: LocalePlugin = {
     "sidebar.groupNew": "New group",
     "sidebar.groupRename": "Rename group",
     "sidebar.groupDelete": "Delete group",
-    "sidebar.groupDeleteConfirm": "Delete the group \"{name}\"? Its projects move back to 全部.",
+    "sidebar.groupDeleteConfirm": "Delete the group \"{name}\"? Its projects move back to All.",
     "sidebar.groupNamePlaceholder": "Group name",
     "sidebar.groupLimit": "Maximum 30 groups",
     "sidebar.groupMenu": "Group actions",
@@ -937,5 +937,10 @@ export const enLocale: LocalePlugin = {
     "sidebar.groupUnread": "Group has an unread session",
     "sidebar.groupAssigned": "Grouped: {name}",
     "sidebar.groupUngrouped": "Ungrouped",
+
+    // project group errors
+    "sidebar.groupLoadFailed": "Could not load project groups.",
+    "sidebar.groupSaveFailed": "Could not save the project group change.",
+    "sidebar.groupChangedElsewhere": "Groups changed in another browser. The list has been refreshed; try again.",
   },
 };

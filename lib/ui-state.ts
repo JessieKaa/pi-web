@@ -1,4 +1,4 @@
-import { existsSync, linkSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -14,27 +14,92 @@ export function normalizeUiState(value: unknown): UiState {
   const record = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
   return { version: 1, sessionFlags: normalizeSessionFlags(record.sessionFlags), projectGroups: normalizeProjectGroups(record.projectGroups) };
 }
-// Publish the initial file without ever replacing a concurrently created store.
-function initialize(path: string): void {
+
+function legacyPath(path: string): string {
+  return join(dirname(path), "pi-web-session-flags.json");
+}
+
+/** Make a directory entry durable before a follow-up removal relies on it. */
+function syncDirectory(path: string): void {
+  let fd: number | undefined;
+  try {
+    fd = openSync(dirname(path), "r");
+    fsyncSync(fd);
+  } catch {
+    // Directory fsync is best-effort on platforms that do not allow it.
+  } finally {
+    if (fd !== undefined) { try { closeSync(fd); } catch { /* ignore */ } }
+  }
+}
+
+/**
+ * Publish the merged store without ever replacing a concurrently created one,
+ * migrating the legacy flags file exactly once. A crash after publishing but
+ * before removing the legacy file leaves both, which the next run reconciles.
+ */
+function initialize(path: string, strict: boolean): void {
   if (existsSync(path)) return;
-  const parent = dirname(path);
-  const legacy = join(parent, "pi-web-session-flags.json");
+  const legacy = legacyPath(path);
   let flags: unknown = {};
-  let migrated = false;
-  try { flags = JSON.parse(readFileSync(legacy, "utf8")); migrated = true; } catch { /* best effort */ }
-  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  let legacyExists = existsSync(legacy);
+  if (legacyExists) {
+    try {
+      flags = JSON.parse(readFileSync(legacy, "utf8"));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT") {
+        // Do not publish an empty store over an unreadable one: the next write
+        // would replace real user state with defaults.
+        if (strict) throw new Error(`Could not read ${legacy}: ${error instanceof Error ? error.message : String(error)}`);
+        legacyExists = false;
+        flags = {};
+      } else {
+        legacyExists = false;
+      }
+    }
+  }
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const temp = `${path}.${randomUUID()}.init`;
   try {
     writePrivateFileAtomicSync(temp, JSON.stringify(normalizeUiState({ sessionFlags: flags }), null, 2));
-    try { linkSync(temp, path); if (migrated) { try { unlinkSync(legacy); } catch { /* best effort */ } } }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
-  } finally { try { unlinkSync(temp); } catch { /* best effort */ } }
+    let published = false;
+    try {
+      linkSync(temp, path);
+      published = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    if (published) {
+      // The new name must be durable before the legacy copy disappears.
+      syncDirectory(path);
+      if (legacyExists) {
+        try {
+          unlinkSync(legacy);
+          syncDirectory(path);
+        } catch { /* the legacy file may already be gone */ }
+      }
+    } else if (legacyExists) {
+      // Another process created the store first; nothing to migrate.
+    }
+  } finally {
+    try { unlinkSync(temp); } catch { /* ignore */ }
+  }
 }
+
+/** Strict read: a missing file is empty state, but an unreadable one throws. */
+export function readUiStateStrict(uiStatePath = getUiStatePath()): UiState {
+  initialize(uiStatePath, true);
+  if (!existsSync(uiStatePath)) return normalizeUiState({});
+  return normalizeUiState(JSON.parse(readFileSync(uiStatePath, "utf8")));
+}
+
+/** Best-effort read for display paths; a corrupt file reads as empty. */
 export function readUiState(uiStatePath = getUiStatePath()): UiState {
   try {
-    if (!existsSync(uiStatePath) && existsSync(join(dirname(uiStatePath), "pi-web-session-flags.json"))) initialize(uiStatePath);
-    return normalizeUiState(JSON.parse(readFileSync(uiStatePath, "utf8")));
-  } catch { return normalizeUiState({}); }
+    return readUiStateStrict(uiStatePath);
+  } catch {
+    return normalizeUiState({});
+  }
 }
 export function writeUiState(state: unknown, uiStatePath = getUiStatePath()): UiState {
   const normalized = normalizeUiState(state);
@@ -43,8 +108,14 @@ export function writeUiState(state: unknown, uiStatePath = getUiStatePath()): Ui
   return normalized;
 }
 export async function updateUiState<T>(mutate: (state: UiState) => { state: UiState; result: T }, uiStatePath = getUiStatePath()): Promise<T> {
-  initialize(uiStatePath);
+  // Strict: an unreadable store must fail the request instead of being replaced
+  // by the empty state this update was computed from.
+  initialize(uiStatePath, true);
+  if (!existsSync(uiStatePath)) throw new Error("UI state store is unavailable");
   const release = await lockfile.lock(uiStatePath, { retries: { retries: 10, factor: 2, minTimeout: 100, maxTimeout: 10_000, randomize: true }, stale: 30_000 });
-  try { const { state, result } = mutate(readUiState(uiStatePath)); writeUiState(state, uiStatePath); return result; }
-  finally { await release(); }
+  try {
+    const { state, result } = mutate(readUiStateStrict(uiStatePath));
+    writeUiState(state, uiStatePath);
+    return result;
+  } finally { await release(); }
 }

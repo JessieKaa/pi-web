@@ -937,5 +937,10 @@ export const zhCNLocale: LocalePlugin = {
     "sidebar.groupUnread": "组内有未读会话",
     "sidebar.groupAssigned": "已分组：{name}",
     "sidebar.groupUngrouped": "未分组",
+
+    // project group errors
+    "sidebar.groupLoadFailed": "无法加载项目分组。",
+    "sidebar.groupSaveFailed": "无法保存分组修改。",
+    "sidebar.groupChangedElsewhere": "分组已在其他浏览器中变更，列表已刷新，请重试。",
   },
 };

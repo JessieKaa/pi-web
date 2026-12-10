@@ -25,3 +25,26 @@ test('malformed and security responses', async () => {
   for (const method of ['GET', 'PUT', 'PATCH', 'DELETE']) assert.equal((await route[method](req(method, undefined, '', { Origin: 'http://evil.example' }))).status, 403);
   for (const method of ['PUT', 'PATCH']) assert.equal((await route[method](req(method, {}, '', { 'Content-Type': 'text/plain' }))).status, 415);
 });
+
+test("a stale full-list replace is rejected instead of dropping another browser's groups", async () => {
+  const created = await (await route.PUT(new Request("http://localhost:30141/api/project-groups", {
+    method: "PUT", headers: { Host: "localhost:30141", Origin: "http://localhost:30141", "Content-Type": "application/json" },
+    body: JSON.stringify({ groups: [
+      { id: "g-aaaaaa", name: "A", order: 0 },
+      { id: "g-bbbbbb", name: "B", order: 1 },
+    ] }),
+  }))).json();
+  assert.equal(created.groups.length, 2);
+
+  const stale = await route.PUT(new Request("http://localhost:30141/api/project-groups", {
+    method: "PUT", headers: { Host: "localhost:30141", Origin: "http://localhost:30141", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      groups: [{ id: "g-aaaaaa", name: "A renamed", order: 0 }],
+      expectedGroupIds: ["g-aaaaaa"],
+    }),
+  }));
+  assert.equal(stale.status, 409);
+  const body = await stale.json();
+  assert.equal(body.groups.length, 2, "the other browser's group survives");
+  assert.ok(body.groups.some((group) => group.id === "g-bbbbbb"));
+});

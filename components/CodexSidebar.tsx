@@ -218,8 +218,14 @@ export function CodexSidebar({
   const [preferences, setPreferences] = useState<ProjectPreference[]>([]);
   const [groups, setGroups] = useState<ProjectGroup[]>([]);
   const [members, setMembers] = useState<Record<string, string>>({});
-  const [activeGroupId, setActiveGroupId] = useState<string | null>(readActiveGroup);
+  // Hydration-safe: the server cannot read localStorage, so the first client
+  // render must agree with it (null = 全部). The mount effect then applies the
+  // saved tab. Reading storage in the initializer made hydration keep the
+  // server's `aria-selected` on 全部 while the group tab was also selected.
+  const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+  const activeGroupInitializedRef = useRef(false);
   const [groupBusy, setGroupBusy] = useState(false);
+  const [groupError, setGroupError] = useState<string | null>(null);
   const groupMutationRef = useRef(false);
   const groupRevisionRef = useRef(0);
   const [selectedCwd, setSelectedCwd] = useState<string | null>(null);
@@ -287,12 +293,18 @@ export function CodexSidebar({
         { cacheKey: "/api/sessions" },
       ),
       fetchJsonCached<{ projects: ProjectPreference[] }>("/api/projects"),
-      fetch("/api/project-groups", { cache: "no-store" }).then(async (response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.json() as Promise<ProjectGroups>;
-      }),
+      // A group failure must not take the session/project catalogue down with it.
+      fetch("/api/project-groups", { cache: "no-store" })
+        .then(async (response) => {
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          return response.json() as Promise<ProjectGroups>;
+        })
+        .catch(() => null),
     ]);
-    if (!groupMutationRef.current && groupRevision === groupRevisionRef.current) {
+    if (groupData === null) {
+      setGroupError("sidebar.groupLoadFailed");
+    } else if (!groupMutationRef.current && groupRevision === groupRevisionRef.current) {
+      setGroupError(null);
       setGroups(groupData.groups);
       setMembers(groupData.members);
       setActiveGroupId((id) => id && !groupData.groups.some((group) => group.id === id) ? null : id);
@@ -337,6 +349,11 @@ export function CodexSidebar({
 
   useEffect(() => { void loadData(false); }, [loadData, refreshKey]);
   useEffect(() => {
+    setActiveGroupId(readActiveGroup());
+    activeGroupInitializedRef.current = true;
+  }, []);
+  useEffect(() => {
+    if (!activeGroupInitializedRef.current) return;
     try {
       if (activeGroupId === null) localStorage.removeItem(ACTIVE_GROUP_STORAGE_KEY);
       else localStorage.setItem(ACTIVE_GROUP_STORAGE_KEY, activeGroupId);
@@ -526,8 +543,21 @@ export function CodexSidebar({
     if (deletedActive) setActiveGroupId(null);
     try {
       const response = await fetch(url, options);
+      if (response.status === 409) {
+        // Another browser changed the group list. Rebase on its state instead of
+        // overwriting it; the user can retry the edit from what is shown now.
+        const current = await response.json().catch(() => null) as ProjectGroups | null;
+        if (current?.groups) {
+          setGroups(current.groups);
+          setMembers(current.members ?? {});
+          setActiveGroupId((id) => id && !current.groups.some((group) => group.id === id) ? null : id);
+        }
+        setGroupError("sidebar.groupChangedElsewhere");
+        return;
+      }
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json() as ProjectGroups;
+      setGroupError(null);
       setGroups(data.groups);
       setMembers(data.members);
       setActiveGroupId((id) => id && !data.groups.some((group) => group.id === id) ? null : id);
@@ -535,6 +565,7 @@ export function CodexSidebar({
       setGroups(previous.groups);
       setMembers(previous.members);
       if (deletedActive) setActiveGroupId((id) => id === null ? activeGroupId : id);
+      setGroupError("sidebar.groupSaveFailed");
       console.warn("Failed to update project groups", cause);
     } finally {
       groupRevisionRef.current++;
@@ -545,9 +576,11 @@ export function CodexSidebar({
 
   const putGroups = useCallback((nextGroups: ProjectGroup[]) => {
     void mutateGroups({ groups: nextGroups, members }, "/api/project-groups", {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ groups: nextGroups }),
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      // The server refuses a replace based on a list that changed meanwhile.
+      body: JSON.stringify({ groups: nextGroups, expectedGroupIds: groups.map((group) => group.id) }),
     });
-  }, [members, mutateGroups]);
+  }, [groups, members, mutateGroups]);
   const createGroup = useCallback((name: string) => {
     if (groups.length >= MAX_PROJECT_GROUPS) return;
     putGroups([...groups, { id: nextGroupId(groups), name, order: groups.length ? Math.max(...groups.map((group) => group.order)) + 1 : 0 }]);
@@ -848,7 +881,11 @@ export function CodexSidebar({
       }
     };
     // A background tab can come back with a half-open socket and no error event.
-    const onResume = () => syncIfStreamDown();
+    const onResume = () => {
+      syncIfStreamDown();
+      // Groups are shared between browsers; pick up another client's edits.
+      void loadData(false);
+    };
 
     if (document.visibilityState === "visible") startPolling();
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -860,7 +897,7 @@ export function CodexSidebar({
       window.removeEventListener("online", onResume);
       window.removeEventListener("pageshow", onResume);
     };
-  }, [runningStreamIsLive, syncRunningSnapshot]);
+  }, [loadData, runningStreamIsLive, syncRunningSnapshot]);
 
   useEffect(() => {
     const previous = previousRunningRef.current;
@@ -1084,6 +1121,9 @@ export function CodexSidebar({
         </div>
       )}
 
+      {groupError && (
+        <div className="codex-group-error" role="alert">{t(groupError)}</div>
+      )}
       <ProjectGroupTabs groups={sortedGroups} counts={counts} activeGroupId={activeGroupId}
         runningGroupIds={runningGroupIds} unreadGroupIds={unreadGroupIds} maxGroups={MAX_PROJECT_GROUPS}
         busy={groupBusy} onSelect={setActiveGroupId} onCreate={createGroup} onRename={renameGroup}

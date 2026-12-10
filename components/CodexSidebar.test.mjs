@@ -15,7 +15,7 @@ test("project groups load, persist, filter and mutate through the API", () => {
   assert.match(sidebar, /import \{ ProjectGroupTabs \} from "\.\/ProjectGroupTabs"/);
   for (const helper of ["filterProjectsByGroup", "projectGroupCounts", "nextGroupId"]) assert.match(sidebar, new RegExp(`\\b${helper}\\b`));
   assert.match(sidebar, /fetch\("\/api\/project-groups", \{ cache: "no-store" \}\)/);
-  assert.match(sidebar, /method: "PUT"[\s\S]*?JSON\.stringify\(\{ groups: nextGroups \}\)/);
+  assert.match(sidebar, /method: "PUT"[\s\S]*?JSON\.stringify\(\{ groups: nextGroups, expectedGroupIds: groups\.map\(\(group\) => group\.id\) \}\)/);
   assert.match(sidebar, /`\/api\/project-groups\?id=\$\{encodeURIComponent\(id\)\}`[\s\S]*?method: "DELETE"/);
   assert.match(sidebar, /method: "PATCH"[\s\S]*?JSON\.stringify\(\{ path, groupId \}\)/);
   assert.match(sidebar, /pi-web:active-project-group/);
@@ -452,4 +452,34 @@ test("settings stays outside the initial AppShell module graph", () => {
   assert.doesNotMatch(shell, /import \{ SettingsPage \} from "\.\/SettingsPage"/);
   assert.match(shell, /lazy\(\(\) => import\("\.\/SettingsPage"\)/);
   assert.match(shell, /settingsOpen && \([\s\S]*?<Suspense/);
+});
+
+test("the active group tab is hydration-safe", async () => {
+  const source = await readFile(new URL("./CodexSidebar.tsx", import.meta.url), "utf8");
+  // The server cannot read localStorage, so the initial state must be null and
+  // the saved tab applied in a mount effect. Otherwise hydration keeps the
+  // server's aria-selected on 全部 and two tabs look selected.
+  assert.match(source, /const \[activeGroupId, setActiveGroupId\] = useState<string \| null>\(null\)/);
+  assert.match(source, /setActiveGroupId\(readActiveGroup\(\)\);\n\s*activeGroupInitializedRef\.current = true/);
+  assert.match(source, /if \(!activeGroupInitializedRef\.current\) return;/);
+});
+
+test("group mutations send the base list and rebase on a 409", async () => {
+  const source = await readFile(new URL("./CodexSidebar.tsx", import.meta.url), "utf8");
+  assert.match(source, /expectedGroupIds: groups\.map\(\(group\) => group\.id\)/);
+  assert.match(source, /if \(response\.status === 409\) \{/);
+  assert.match(source, /setGroupError\("sidebar\.groupChangedElsewhere"\)/);
+  assert.match(source, /setGroupError\("sidebar\.groupSaveFailed"\)/);
+  assert.match(source, /role="alert">\{t\(groupError\)\}/);
+});
+
+test("a group API failure does not take the session catalogue down", async () => {
+  const source = await readFile(new URL("./CodexSidebar.tsx", import.meta.url), "utf8");
+  assert.match(source, /fetch\("\/api\/project-groups", \{ cache: "no-store" \}\)[\s\S]*?\.catch\(\(\) => null\)/);
+  assert.match(source, /if \(groupData === null\) \{\s*setGroupError\("sidebar\.groupLoadFailed"\);/);
+});
+
+test("returning to a background tab revalidates the shared groups", async () => {
+  const source = await readFile(new URL("./CodexSidebar.tsx", import.meta.url), "utf8");
+  assert.match(source, /Groups are shared between browsers[\s\S]*?void loadData\(false\);/);
 });

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
 import { DialogShell } from "./DialogShell";
+import { MAX_GROUP_NAME_LENGTH } from "@/lib/project-groups";
 
 export interface ProjectGroupTabItem { id: string; name: string }
 export interface ProjectGroupTabsProps {
@@ -40,6 +41,10 @@ export function ProjectGroupTabs({ groups, counts, activeGroupId, runningGroupId
 
   useEffect(() => {
     if (!menu) return;
+    // The menu is portaled to <body>, so Tab does not reach it from the trigger.
+    const frame = requestAnimationFrame(() => {
+      menuRef.current?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus();
+    });
     const outside = (event: MouseEvent) => {
       if (!menuRef.current?.contains(event.target as Node) && !menuButtonRef.current?.contains(event.target as Node)) setMenu(null);
     };
@@ -51,7 +56,13 @@ export function ProjectGroupTabs({ groups, counts, activeGroupId, runningGroupId
     document.addEventListener("keydown", key);
     window.addEventListener("resize", close);
     window.addEventListener("scroll", close, true);
-    return () => { document.removeEventListener("mousedown", outside); document.removeEventListener("keydown", key); window.removeEventListener("resize", close); window.removeEventListener("scroll", close, true); };
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("mousedown", outside);
+      document.removeEventListener("keydown", key);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+    };
   }, [menu]);
 
   const startRename = (group: ProjectGroupTabItem) => { if (!busy) { setValue(group.name); setEditing(group.id); setMenu(null); } };
@@ -63,7 +74,7 @@ export function ProjectGroupTabs({ groups, counts, activeGroupId, runningGroupId
     setEditing(null);
   };
   const input = (label: string) => (
-    <input className="codex-group-tab-rename" autoFocus aria-label={label} placeholder={t("sidebar.groupNamePlaceholder")} value={value} disabled={busy}
+    <input className="codex-group-tab-rename" autoFocus aria-label={label} placeholder={t("sidebar.groupNamePlaceholder")} value={value} disabled={busy} maxLength={MAX_GROUP_NAME_LENGTH}
       onChange={(event) => setValue(event.target.value)} onClick={(event) => event.stopPropagation()}
       onBlur={finishEdit} onKeyDown={(event) => {
         event.stopPropagation();
@@ -105,7 +116,18 @@ export function ProjectGroupTabs({ groups, counts, activeGroupId, runningGroupId
       })}
       {editing === "" ? input(t("sidebar.groupNew")) : <button type="button" className="codex-group-tab-add" aria-label={t("sidebar.groupNew")} title={groups.length >= maxGroups ? t("sidebar.groupLimit") : t("sidebar.groupNew")} disabled={busy || groups.length >= maxGroups} onClick={() => { setValue(""); setEditing(""); }}>＋</button>}
     </div>
-    {menu && selectedMenuGroup && createPortal(<div ref={menuRef} className="codex-project-menu codex-project-menu-portal" role="menu" style={{ left: menu.left, top: menu.top }}>
+    {menu && selectedMenuGroup && createPortal(<div ref={menuRef} className="codex-project-menu codex-project-menu-portal" role="menu" style={{ left: menu.left, top: menu.top }}
+      onKeyDown={(event) => {
+        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+        const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not([disabled])") ?? [])];
+        if (!items.length) return;
+        event.preventDefault();
+        const current = items.indexOf(document.activeElement as HTMLButtonElement);
+        const next = event.key === "Home" ? 0
+          : event.key === "End" ? items.length - 1
+          : (current + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+        items[next].focus();
+      }}>
       <button type="button" role="menuitem" disabled={busy} onClick={() => startRename(selectedMenuGroup)}>{t("sidebar.groupRename")}</button>
       <button type="button" role="menuitem" disabled={busy || groups[0]?.id === menu.id} onClick={() => { onMove(menu.id, "left"); setMenu(null); }}>{t("sidebar.groupMoveLeft")}</button>
       <button type="button" role="menuitem" disabled={busy || groups[groups.length - 1]?.id === menu.id} onClick={() => { onMove(menu.id, "right"); setMenu(null); }}>{t("sidebar.groupMoveRight")}</button>
