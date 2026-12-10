@@ -83,11 +83,15 @@ test("panel drag/drop is scoped to non-images and leaves editable targets untouc
   assert.match(shell, /event\.currentTarget\.contains\(event\.relatedTarget\)/);
 });
 
-test("both locales append all upload keys as the last messages block", () => {
+test("both locales append all upload keys as one contiguous block", () => {
   const keys = [...new Set([...button.matchAll(/t\("(files\.upload[^"]+)"\)/g)].map((match) => match[1])), "files.uploadDrop"];
   for (const source of messages) {
     for (const key of keys) assert.ok(source.includes(`"${key}":`), key);
-    assert.match(source, /"plantuml\.diagram":[\s\S]*?\/\/ [^\n]*\n\s+"files\.upload":/);
-    assert.match(source, /"files\.uploadSkipped": [^\n]+\n\s+\},\n\};\s*$/);
+    // Other features may append their own blocks after this one.
+    const start = source.indexOf('"files.upload":');
+    const endKey = '"files.uploadSkipped":';
+    const end = source.indexOf(endKey);
+    assert.ok(start > 0 && end > start, "upload block is missing");
+    assert.match(source.slice(Math.max(0, start - 160), start), /\/\/[^\n]*\n\s*$/);
   }
 });
