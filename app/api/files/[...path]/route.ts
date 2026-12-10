@@ -41,7 +41,7 @@ const IGNORED_SUFFIXES = [".pyc"];
 const FILE_REQUEST_TYPES = ["list", "read", "download", "meta", "preview", "watch"] as const;
 type FileRequestType = typeof FILE_REQUEST_TYPES[number];
 const FILE_REQUEST_TYPE_SET = new Set<string>(FILE_REQUEST_TYPES);
-const MAX_UPLOAD_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_UPLOAD_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_UPLOAD_TOTAL_BYTES = 100 * 1024 * 1024;
 // Multipart boundaries and headers are not file bytes, but must be bounded too.
 const MAX_UPLOAD_REQUEST_BYTES = MAX_UPLOAD_TOTAL_BYTES + 1024 * 1024;
@@ -156,6 +156,33 @@ export async function POST(
     const { directory } = uploadDirectory;
     const type = searchParams.get("type") ?? "upload";
 
+    if (type === "upload-undo") {
+      const body = await request.json().catch(() => null) as { names?: unknown } | null;
+      const names = parseUploadFileNames(body?.names);
+      if (!names) return Response.json({ error: "names must be an array of strings" }, { status: 400 });
+      const validationError = validateUploadFileNames(names);
+      if (validationError || names.some((name) => name.includes(".."))) {
+        return Response.json({ error: validationError ?? "Invalid file name" }, { status: 400 });
+      }
+      const removed: string[] = [];
+      const skipped: string[] = [];
+      for (const name of names) {
+        const destination = path.join(directory, name);
+        try {
+          if (!fs.lstatSync(destination).isFile()) {
+            skipped.push(name);
+            continue;
+          }
+          fs.unlinkSync(destination);
+          removed.push(name);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") skipped.push(name);
+          else throw error;
+        }
+      }
+      return Response.json({ removed, skipped });
+    }
+
     if (type === "upload-check") {
       const body = await request.json().catch(() => null) as { fileNames?: unknown } | null;
       const fileNames = parseUploadFileNames(body?.fileNames);
@@ -183,16 +210,16 @@ export async function POST(
       formData = await parseFormDataWithinLimit(request, MAX_UPLOAD_REQUEST_BYTES);
     } catch (error) {
       if (error instanceof RequestBodyTooLargeError) {
-        return Response.json({ error: "Uploads must total 100MB or less" }, { status: 413 });
+        return Response.json({ error: `Uploads must total ${MAX_UPLOAD_TOTAL_BYTES / (1024 * 1024)}MB or less` }, { status: 413 });
       }
       throw error;
     }
     const files = formData.getAll("files").filter((entry): entry is File => typeof entry !== "string");
     if (files.some((file) => file.size > MAX_UPLOAD_FILE_BYTES)) {
-      return Response.json({ error: "Each upload must be 25MB or smaller" }, { status: 413 });
+      return Response.json({ error: `Each upload must be ${MAX_UPLOAD_FILE_BYTES / (1024 * 1024)}MB or smaller` }, { status: 413 });
     }
     if (files.reduce((total, file) => total + file.size, 0) > MAX_UPLOAD_TOTAL_BYTES) {
-      return Response.json({ error: "Uploads must total 100MB or less" }, { status: 413 });
+      return Response.json({ error: `Uploads must total ${MAX_UPLOAD_TOTAL_BYTES / (1024 * 1024)}MB or less` }, { status: 413 });
     }
     const fileNames = files.map((file) => file.name);
     const validationError = validateUploadFileNames(fileNames);

@@ -16,14 +16,14 @@ export function parseUploadDestination(value: unknown): UploadDestination | null
  *
  * `contextual` keeps the historical behavior (the open file's folder, else the
  * session cwd). `project` collects everything in one folder inside the project.
- * `temp` keeps throwaway drops out of the repository.
+ * `temp` (the default) keeps throwaway drops out of the repository.
  */
 export function readUploadDestination(): UploadDestination {
-  if (typeof window === "undefined") return "contextual";
+  if (typeof window === "undefined") return "temp";
   try {
-    return parseUploadDestination(window.localStorage.getItem(STORAGE_KEY)) ?? "contextual";
+    return parseUploadDestination(window.localStorage.getItem(STORAGE_KEY)) ?? "temp";
   } catch {
-    return "contextual";
+    return "temp";
   }
 }
 

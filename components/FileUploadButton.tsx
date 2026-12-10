@@ -3,7 +3,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Upload } from "lucide-react";
 import { useI18n } from "@/hooks/useI18n";
-import { encodeFilePathForApi, joinFilePath } from "@/lib/file-paths";
+import { uploadFilesToDirectory } from "@/lib/attachment-upload";
 import { DialogShell } from "./DialogShell";
 
 type FileUploadButtonProps = {
@@ -17,15 +17,6 @@ export type FileUploadButtonHandle = {
   uploadFiles: (files: File[]) => Promise<void>;
   /** Open the picker — used by the panel's empty state, which has no tab bar button. */
   openPicker: () => void;
-};
-
-type UploadResponse = {
-  error?: string;
-  conflicts?: string[];
-  nonReplaceable?: string[];
-  uploaded?: string[];
-  skipped?: string[];
-  errors?: Array<{ name: string; error: string }>;
 };
 
 type Confirmation = {
@@ -62,45 +53,23 @@ export const FileUploadButton = forwardRef<FileUploadButtonHandle, FileUploadBut
     const targetDirectory = directory;
     const reports: string[] = [];
 
-    async function post(selectedFiles: File[], conflict: "error" | "overwrite") {
-      const formData = new FormData();
-      for (const file of selectedFiles) formData.append("files", file);
-      const response = await fetch(`/api/files/${encodeFilePathForApi(targetDirectory)}?type=upload&conflict=${conflict}`, {
-        method: "POST",
-        body: formData,
-      });
-      const text = await response.text();
-      let data: UploadResponse;
-      try {
-        data = JSON.parse(text) as UploadResponse;
-      } catch {
-        throw new Error(text || t("files.uploadFailed"));
-      }
-      return { response, data };
-    }
-
     try {
-      if (files.some((file) => file.size > 25 * 1024 * 1024)) throw new Error(t("files.uploadFileLimit"));
-      if (files.reduce((total, file) => total + file.size, 0) > 100 * 1024 * 1024) throw new Error(t("files.uploadTotalLimit"));
-      let result = await post(files, "error");
-      if (result.response.status === 409) {
-        const nonReplaceable = result.data.nonReplaceable ?? [];
-        if (nonReplaceable.length) reports.push(`${t("files.uploadNonReplaceable")} ${nonReplaceable.join(", ")}`);
-        const replace = await new Promise<boolean>((resolve) => {
-          const pending = { conflicts: result.data.conflicts ?? [], nonReplaceable, resolve };
+      const result = await uploadFilesToDirectory(files, targetDirectory, {
+        maxFileBytes: 50 * 1024 * 1024,
+        maxTotalBytes: 100 * 1024 * 1024,
+        confirmReplace: (conflicts, nonReplaceable) => new Promise<boolean>((resolve) => {
+          const pending = { conflicts, nonReplaceable, resolve };
           confirmationRef.current = pending;
           setConfirmation(pending);
-        });
-        if (!replace) return;
-        const blocked = new Set(nonReplaceable);
-        const replaceableFiles = files.filter((file) => !blocked.has(file.name));
-        if (replaceableFiles.length === 0) return;
-        result = await post(replaceableFiles, "overwrite");
-      }
-      if (!result.response.ok) throw new Error(result.data.error || t("files.uploadFailed"));
-      for (const item of result.data.errors ?? []) reports.push(`${item.name}: ${item.error}`);
-      if (result.data.skipped?.length) reports.push(`${t("files.uploadSkipped")} ${result.data.skipped.join(", ")}`);
-      const paths = (result.data.uploaded ?? []).map((name) => joinFilePath(targetDirectory, name));
+        }),
+      });
+      reports.push(...result.reports.map((report) => {
+        if (report.startsWith("Not replaceable: ")) return `${t("files.uploadNonReplaceable")} ${report.slice("Not replaceable: ".length)}`;
+        if (report.startsWith("Skipped: ")) return `${t("files.uploadSkipped")} ${report.slice("Skipped: ".length)}`;
+        if (report === "100MB per request") return t("files.uploadTotalLimit");
+        return report;
+      }));
+      const paths = result.uploaded.map((file) => file.path);
       if (paths.length) onUploaded(paths);
     } catch (cause) {
       reports.push(cause instanceof Error ? cause.message : String(cause));
