@@ -2292,6 +2292,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           return complete({ handled: true, message: "Compacted context" });
         }
 
+        case "mcp-connect": {
+          if (!sid) return complete({ handled: true, error: "No active session" });
+          await ensureActiveRuntime(sid);
+          const result = await sendAgentCommand<{ connected?: string[]; requested?: string | null }>(sid, {
+            type: "mcp_connect",
+            ...(args ? { server: args } : {}),
+          });
+          const connected = result?.connected ?? [];
+          if (args && connected.length === 0) {
+            return complete({ handled: true, error: `No MCP server named "${args}" to connect` });
+          }
+          return complete({
+            handled: true,
+            message: connected.length ? `MCP connected: ${connected.join(", ")}` : "No MCP servers configured",
+          });
+        }
+
         case "reload": {
           if (!sid) return complete({ handled: true, error: "No active session to reload" });
           await ensureActiveRuntime(sid);

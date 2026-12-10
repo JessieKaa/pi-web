@@ -4,6 +4,7 @@ import type { CacheWarmingMode } from "@earendil-works/pi-coding-agent";
 import { queueModesFromGlobal, type QueueMode } from "./queue-modes";
 import { canReachIndirectMcpTools, filterReachableMcpServers } from "./mcp-reachability";
 import { loadMcpConfigForSession } from "./mcp-runtime-config";
+import { createLazyMcpRegistrar, type LazyMcpControls, type LazyMcpServer } from "./mcp-lazy";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
 import { existsSync, realpathSync, statSync, writeFileSync } from "fs";
@@ -166,6 +167,12 @@ function resolveShutdownTimeoutMs(raw = process.env.PI_WEB_SESSION_SHUTDOWN_TIME
 }
 const SESSION_SHUTDOWN_TIMEOUT_MS = resolveShutdownTimeoutMs();
 const DEBUG_SESSIONS = process.env.PI_WEB_DEBUG_SESSIONS === "1";
+/**
+ * Register MCP servers on demand (tool_search / `/mcp-connect`) instead of
+ * connecting every enabled server at session start. `PI_WEB_MCP_LAZY=0` restores
+ * the eager behavior for rollback.
+ */
+const MCP_LAZY = process.env.PI_WEB_MCP_LAZY !== "0";
 
 function debugSession(message: string, detail: Record<string, unknown> = {}): void {
   if (!DEBUG_SESSIONS) return;
@@ -263,28 +270,51 @@ function withExtensionTools(
 // CLI loads these itself. SDK sessions only get them when the factories are passed in,
 // and `-builtin:<name>` still disables one. OAuth stays in chat: a browser on this host
 // is not the user's.
-function piWebBuiltinExtensions(canReachIndirectMcp: () => boolean) {
+interface BuiltinExtensionOptions {
+  /** Whether this session can call tools that are not declared to the model. */
+  canReachIndirectMcp: () => boolean;
+  /** The servers this session may connect, already reachability-filtered. */
+  loadMcpServers: () => LazyMcpServer[];
+  /** How the MCP extension loads its config (emptied while lazy). */
+  loadMcpConfig: () => Awaited<ReturnType<typeof loadMcpConfigForSession>>;
+  /** Receives the lazy controls so `mcp_connect` can drive them. */
+  onMcpControls: (controls: LazyMcpControls) => void;
+}
+
+function piWebBuiltinExtensions(options: BuiltinExtensionOptions) {
+  const lazyRegistrar = MCP_LAZY
+    ? [{
+        name: "mcp-lazy",
+        // Registered before the MCP extension so its `tool_call` handler runs
+        // first: the servers exist by the time `tool_search` waits for them.
+        factory: createLazyMcpRegistrar({
+          loadServers: options.loadMcpServers,
+          isReachable: () => true,
+          onControls: options.onMcpControls,
+        }),
+        replaceable: true,
+        builtin: true,
+      }]
+    : [];
   return [
+    ...lazyRegistrar,
     { name: "codemode", factory: createCodemodeExtension(), replaceable: true, builtin: true },
     { name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
     {
       name: "mcp",
-      // The SDK connects every enabled server at session start. Drop the servers
-      // this session can never call (hidden, or indirect-only without codemode /
-      // tool_search) so they do not spawn a child process per session.
+      // The SDK connects every enabled server at session start. Lazy mode starts
+      // with none and registers them on `tool_search` or `/mcp-connect`; eager
+      // mode still drops the servers this session can never call (hidden, or
+      // indirect-only without codemode / tool_search).
       factory: createMcpExtension({
         openUrl: () => {},
-        loadConfig: (ctx) => {
-          const agentDir = getAgentDir();
-          const loaded = loadMcpConfigForSession({
-            agentDir,
-            cwd: ctx.cwd,
-            projectTrusted: getProjectTrustStatus(ctx.cwd, agentDir).trusted,
-          });
+        loadConfig: () => {
+          const loaded = options.loadMcpConfig();
+          if (MCP_LAZY) return { ...loaded, servers: [] };
           return {
             ...loaded,
             servers: filterReachableMcpServers(loaded.servers, {
-              canReachIndirect: canReachIndirectMcp(),
+              canReachIndirect: options.canReachIndirectMcp(),
             }),
           };
         },
@@ -333,6 +363,8 @@ export class AgentSessionWrapper {
    * tool_search later re-binds extensions so they connect.
    */
   mcpIndirectGate: { indirectReachable: boolean } | null = null;
+  /** Lazy MCP controls; null until the registrar extension binds. */
+  mcpControls: { current: LazyMcpControls | null } | null = null;
   private _alive = true;
   private liveSubagentSessionIds: string[] = [];
   private uiPromptDepth = 0;
@@ -1086,6 +1118,17 @@ export class AgentSessionWrapper {
           });
         }
         return { commands };
+      }
+
+      case "mcp_connect": {
+        const controls = this.mcpControls?.current;
+        if (!controls) throw new Error("MCP is not available in this session");
+        const requested = typeof command.server === "string" && command.server.trim() ? command.server.trim() : undefined;
+        const connected = await controls.connect(requested ? [requested] : undefined);
+        console.log(
+          `[pi-web] mcp_connect${requested ? ` server=${requested}` : ""} -> ${connected.join(", ") || "(none)"}`,
+        );
+        return { connected, requested: requested ?? null };
       }
 
       case "set_tools": {
@@ -2387,6 +2430,17 @@ export async function startRpcSession(
     installEmbeddedHostCompat();
     const reasoningRouter = createReasoningRouterExtension();
     const mcpIndirectGate = { indirectReachable: canReachIndirectMcpTools(toolNames) };
+    const mcpControlsRef: { current: LazyMcpControls | null } = { current: null };
+    const mcpAgentDir = getAgentDir();
+    const readMcpConfig = () => loadMcpConfigForSession({
+      agentDir: mcpAgentDir,
+      cwd: sessionCwd,
+      projectTrusted: getProjectTrustStatus(sessionCwd, mcpAgentDir).trusted,
+    });
+    const readReachableMcpServers = (): LazyMcpServer[] =>
+      filterReachableMcpServers(readMcpConfig().servers, {
+        canReachIndirect: mcpIndirectGate.indirectReachable,
+      }).map((server) => ({ name: server.name, config: server.config }));
     const embeddedHost = createEmbeddedHostCompatExtension({ cwd: sessionCwd });
     // Pi 0.86 forces prompts from a `before_agent_start` handler; this holder is the live value
     // the wrapper writes (chat-only sessions empty it, subagent profiles replace it).
@@ -2409,7 +2463,12 @@ export async function startRpcSession(
           }
         : {
             extensionFactories: [
-              ...piWebBuiltinExtensions(() => mcpIndirectGate.indirectReachable),
+              ...piWebBuiltinExtensions({
+                canReachIndirectMcp: () => mcpIndirectGate.indirectReachable,
+                loadMcpServers: readReachableMcpServers,
+                loadMcpConfig: readMcpConfig,
+                onMcpControls: (controls) => { mcpControlsRef.current = controls; },
+              }),
               systemPromptOverrideExtension,
               createProjectCommandBashExtension({
                 cwd: sessionCwd,
@@ -2497,6 +2556,7 @@ export async function startRpcSession(
       wrapper.setExactSystemPrompt(subagentResources.exactSystemPrompt);
     }
     wrapper.mcpIndirectGate = mcpIndirectGate;
+    wrapper.mcpControls = mcpControlsRef;
     wrapper.start();
 
     const realSessionId = inner.sessionId as string;

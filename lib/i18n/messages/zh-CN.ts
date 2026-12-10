@@ -918,5 +918,8 @@ export const zhCNLocale: LocalePlugin = {
     "settings.uploadDestination_project": "项目统一目录（.pi-web-uploads）",
     "settings.uploadDestination_temp": "临时上传目录",
     "files.uploadDestinationFailed": "无法解析上传目录。",
+
+    // lazy MCP
+    "chat.commandMcpConnect": "为本会话连接 MCP 服务",
   },
 };

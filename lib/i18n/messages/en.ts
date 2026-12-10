@@ -918,5 +918,8 @@ export const enLocale: LocalePlugin = {
     "settings.uploadDestination_project": "Project folder (.pi-web-uploads)",
     "settings.uploadDestination_temp": "Temporary uploads folder",
     "files.uploadDestinationFailed": "Could not resolve the upload folder.",
+
+    // lazy MCP
+    "chat.commandMcpConnect": "Connect an MCP server to this session",
   },
 };
