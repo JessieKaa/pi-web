@@ -54,9 +54,13 @@ import {
   isBase64ImageWithinLimits,
 } from "@/lib/image-attachments";
 import {
-  buildEntriesFromFiles, buildAtInsertText, extractAtQuery, filterFileEntries,
+  buildEntriesFromFiles, buildAtInsertText, buildAtMentionText, extractAtQuery, filterFileEntries,
   type AtQueryMatch, type FileIndexEntry,
 } from "@/lib/file-fuzzy";
+import { attachmentReference, partitionAttachments, stripAttachmentReferences, MAX_ATTACHMENT_FILE_BYTES } from "@/lib/attachment-intake";
+import { resolveUploadDirectory, uploadFilesToDirectory, undoUploadedFiles } from "@/lib/attachment-upload";
+import { readUploadDestination } from "@/lib/upload-preferences";
+import { DialogShell } from "./DialogShell";
 import { FolderIcon, getFileIcon } from "./FileIcons";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useI18n } from "@/hooks/useI18n";
@@ -778,6 +782,17 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const thinkingMenuRef = useRef<HTMLDivElement>(null);
   const historyMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
+  const attachMenuRef = useRef<HTMLDivElement>(null);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  // Undo metadata is deliberately not persisted in draft-store: it is transient,
+  // and a restored draft must never offer to delete an old upload.
+  const [uploadBatch, setUploadBatch] = useState<{ directory: string; files: { name: string; reference: string }[] } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ conflicts: string[]; nonReplaceable: string[]; resolve: (replace: boolean) => void } | null>(null);
+  const confirmationRef = useRef<typeof confirmation>(null);
+  const uploadBusyRef = useRef(false);
+  const uploadEpochRef = useRef(0);
   const isComposingRef = useRef(false);
   const lastCompositionEndAtRef = useRef(0);
   const slashCommandsRequestedRef = useRef(false);
@@ -976,8 +991,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
       });
     },
+    // ChatWindow's existing drop handle retains its name for compatibility.
     addImages(files: File[]) {
-      processImageFiles(files);
+      processAttachments(files);
     },
   }));
 
@@ -1021,6 +1037,103 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     }
   }, [compact]);
 
+  const resolveConfirmation = useCallback((replace: boolean) => {
+    confirmationRef.current?.resolve(replace);
+    confirmationRef.current = null;
+    setConfirmation(null);
+  }, []);
+  useEffect(() => () => { confirmationRef.current?.resolve(false); }, []);
+  useEffect(() => {
+    if (!uploadBatch) return;
+    const timer = window.setTimeout(() => setUploadBatch(null), 10000);
+    return () => window.clearTimeout(timer);
+  }, [uploadBatch]);
+  useEffect(() => {
+    if (!attachMenuOpen) return;
+    const close = (event: MouseEvent) => {
+      if (!attachMenuRef.current?.contains(event.target as Node)) setAttachMenuOpen(false);
+    };
+    const escape = (event: globalThis.KeyboardEvent) => { if (event.key === "Escape") setAttachMenuOpen(false); };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", escape); };
+  }, [attachMenuOpen]);
+
+  const processAttachments = useCallback((files: File[]) => {
+    if (compact || !files.length) return;
+    const { images, uploads, rejected } = partitionAttachments(files, { maxBytes: MAX_ATTACHMENT_FILE_BYTES });
+    setUploadError(rejected.length ? `${t("chat.uploadRejected")} ${rejected.map((item) => item.name).join(", ")}` : null);
+    if (images.length) void processImageFiles(images);
+    if (!uploads.length) return;
+    if (uploadBusyRef.current) { setUploadError(t("files.uploadInProgress")); return; }
+    if (!cwd) { setUploadError(t("chat.uploadTarget")); return; }
+    uploadBusyRef.current = true;
+    const startingDraft = draftKeyRef.current;
+    const startingEpoch = uploadEpochRef.current;
+    void (async () => {
+      try {
+        const target = await resolveUploadDirectory({ cwd, mode: readUploadDestination() });
+        if ("error" in target) { setUploadError(target.error); return; }
+        const result = await uploadFilesToDirectory(uploads, target.directory, {
+          maxFileBytes: MAX_ATTACHMENT_FILE_BYTES,
+          confirmReplace: (conflicts, nonReplaceable) => new Promise<boolean>((resolve) => {
+            const pending = { conflicts, nonReplaceable, resolve };
+            confirmationRef.current = pending;
+            setConfirmation(pending);
+          }),
+        });
+        const reports = [...rejected.map((item) => `${t("chat.uploadRejected")} ${item.name}`), ...result.reports];
+        if (result.aborted) reports.push(t("files.uploadCancel"));
+        if (reports.length) setUploadError(reports.join("\n"));
+        if (!result.uploaded.length || startingDraft !== draftKeyRef.current || startingEpoch !== uploadEpochRef.current) return;
+        const batch = result.uploaded.map((file) => ({ name: file.name, reference: attachmentReference(file.path, cwd).value }));
+        const ta = textareaRef.current;
+        const current = valueRef.current;
+        const start = ta?.selectionStart ?? current.length;
+        const end = ta?.selectionEnd ?? current.length;
+        const prefix = start > 0 && !/\s/.test(current[start - 1]) ? " " : "";
+        const tokens = batch.map((file) => buildAtMentionText(file.reference, false)).join("");
+        const next = current.slice(0, start) + prefix + tokens + current.slice(end);
+        // Text-only uploads do not exit bash mode; @ is ordinary shell text there.
+        valueRef.current = next;
+        setValue(next);
+        setAtQuery(null);
+        setUploadBatch({ directory: target.directory, files: batch });
+        requestAnimationFrame(() => { ta?.setSelectionRange(start + prefix.length + tokens.length, start + prefix.length + tokens.length); });
+      } catch (error) {
+        setUploadError(error instanceof Error ? error.message : String(error));
+      } finally { uploadBusyRef.current = false; }
+    })();
+  }, [compact, cwd, processImageFiles, t]);
+
+  const undoUpload = useCallback(async () => {
+    if (!uploadBatch) return;
+    const batch = uploadBatch;
+    setUploadBatch(null);
+    const result = await undoUploadedFiles(batch.directory, batch.files.map((file) => file.name));
+    if (result.reports.length) setUploadError(result.reports.join("\n"));
+    const removed = new Set(result.removed);
+    setValue((current) => {
+      const next = stripAttachmentReferences(current, batch.files.filter((file) => removed.has(file.name)).map((file) => file.reference));
+      valueRef.current = next;
+      return next;
+    });
+  }, [uploadBatch]);
+
+  // The shared drag hook only accepts image MIME types. Permit file dragover on
+  // this ChatWindow; its existing drop handler forwards all files to addImages.
+  useEffect(() => {
+    if (compact) return;
+    const root = textareaRef.current?.closest(".relative.flex.h-full.min-w-0.flex-col.overflow-hidden");
+    if (!root) return;
+    const allowFiles = (event: Event) => {
+      const drag = event as DragEvent;
+      if (Array.from(drag.dataTransfer?.items ?? []).some((item) => item.kind === "file")) drag.preventDefault();
+    };
+    root.addEventListener("dragover", allowFiles);
+    return () => root.removeEventListener("dragover", allowFiles);
+  }, [compact]);
+
   const removeImage = useCallback((index: number) => {
     setAttachedImages((prev) => {
       const next = [...prev];
@@ -1040,6 +1153,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   }, []);
 
   const clearInput = useCallback(() => {
+    uploadEpochRef.current += 1;
+    setUploadBatch(null);
     valueRef.current = "";
     sessionReferencesRef.current = [];
     setSessionReferences([]);
@@ -1079,6 +1194,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
     const draft = draftKey ? getDraft(draftKey) : null;
     draftKeyRef.current = draftKey;
+    uploadEpochRef.current += 1;
+    setUploadBatch(null);
     const nextValue = draft?.value ?? "";
     const nextImages = draftImagesToAttachedImages(draft?.images);
     valueRef.current = nextValue;
@@ -1717,12 +1834,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       }
     }
     const items = Array.from(e.clipboardData?.items ?? []);
-    const imageItems = items.filter((item) => item.type.startsWith("image/"));
-    if (!imageItems.length) return;
+    const files = items.filter((item) => item.kind === "file").map((item) => item.getAsFile()).filter((f): f is File => f !== null);
+    if (!files.length) return;
     e.preventDefault();
-    const files = imageItems.map((item) => item.getAsFile()).filter((f): f is File => f !== null);
-    processImageFiles(files);
-  }, [compact, processImageFiles]);
+    processAttachments(files);
+  }, [compact, processAttachments]);
 
   useEffect(() => {
     if (slashQuery === null) {
@@ -1937,7 +2053,22 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           e.target.value = "";
         }}
       />
+      <input ref={uploadInputRef} type="file" multiple hidden onChange={(e) => {
+        const files = Array.from(e.currentTarget.files ?? []);
+        e.currentTarget.value = "";
+        processAttachments(files);
+      }} />
+      {confirmation && <DialogShell size="confirm" title={t("files.uploadReplaceTitle")} onClose={() => resolveConfirmation(false)} backdropDismissible={false} footer={<>
+        <button type="button" className="codex-dialog-button" onClick={() => resolveConfirmation(false)}>{t("files.uploadCancel")}</button>
+        <button type="button" className="codex-dialog-button" data-variant="primary" onClick={() => resolveConfirmation(true)}>{t("files.uploadReplace")}</button>
+      </>}>
+        <p>{t("files.uploadReplaceBody")}</p>
+        <code className="codex-dialog-inset" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{confirmation.conflicts.join("\n")}</code>
+        {confirmation.nonReplaceable.length > 0 && <p role="alert">{t("files.uploadNonReplaceable")} {confirmation.nonReplaceable.join(", ")}</p>}
+      </DialogShell>}
       <div style={{ maxWidth: isMobile ? undefined : 780, margin: "0 auto" }}>
+        {uploadError && <div className="compaction-feedback is-error" role="alert">{uploadError}</div>}
+        {uploadBatch && <div className="attachment-undo" role="status">{t("chat.uploadedFiles", { count: uploadBatch.files.length })} · <button type="button" onClick={() => void undoUpload()}>{t("chat.undoUpload")}</button></div>}
         <ModelErrorBanner error={modelError} />
         <ModelScopeWarningBanner warnings={modelScopeWarnings} />
         {/* Retry banner */}
@@ -2517,12 +2648,14 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           alignItems: "center",
           gap: 4,
         }}>
+          <div className="attachment-menu-anchor" ref={attachMenuRef}>
           <button
             type="button"
             className="composer-icon-hit"
-            onClick={() => fileInputRef.current?.click()}
-            title={t("chat.attachImage")}
-            aria-label={t("chat.attachImage")}
+            onClick={() => setAttachMenuOpen((open) => !open)}
+            title={t("chat.attach")}
+            aria-label={t("chat.attach")}
+            aria-expanded={attachMenuOpen}
             style={{
               flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
               width: 28, height: 28, padding: 0,
@@ -2543,6 +2676,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           >
             <Plus size={16} strokeWidth={1.8} aria-hidden="true" />
           </button>
+          {attachMenuOpen && <div className="composer-menu attachment-menu">
+            <button type="button" onClick={() => { setAttachMenuOpen(false); fileInputRef.current?.click(); }}>{t("chat.attachImage")}</button>
+            <button type="button" onClick={() => { setAttachMenuOpen(false); uploadInputRef.current?.click(); }}>{t("chat.attachFile")} <span>{t("chat.attachFileHint")}</span></button>
+          </div>}
+          </div>
 
           {/* Middle cell: access preset + model share one grid cell on mobile so
               the right group stays in column three instead of wrapping to row two. */}
