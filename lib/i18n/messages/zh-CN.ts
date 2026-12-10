@@ -957,5 +957,8 @@ export const zhCNLocale: LocalePlugin = {
     // project group strip scroll
     "sidebar.groupScrollLeft": "向左滚动分组",
     "sidebar.groupScrollRight": "向右滚动分组",
+
+    // attached file chips
+    "chat.removeAttachment": "移除附件：{name}",
   },
 };

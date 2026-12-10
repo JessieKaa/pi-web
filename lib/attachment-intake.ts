@@ -110,6 +110,46 @@ export function attachmentReference(absolutePath: string, cwd: string | null | u
   return { value: target, absolutePath: target, outsideCwd: true };
 }
 
+/** One uploaded file held as a composer chip until the message is sent. */
+export interface AttachedFile {
+  /** Stable identity for React keys and chip removal. */
+  id: string;
+  /** Bare file name, as written on disk. */
+  name: string;
+  /** Directory the file was written to (absolute). */
+  directory: string;
+  /** Absolute path of the written file. */
+  path: string;
+  /** Value written after `@` when the message is sent. */
+  reference: string;
+}
+
+export function canAddAttachmentFile(files: readonly AttachedFile[], path: string): boolean {
+  return !files.some((file) => file.path === path);
+}
+
+function referenceToken(reference: string): string {
+  return reference.includes(" ") ? `@"${reference}"` : `@${reference}`;
+}
+
+/**
+ * The message as sent: the user's text, then one `@path` per attached file, the
+ * same shape the composer used to insert inline. Files already mentioned in the
+ * text are not appended twice.
+ */
+export function withAttachmentReferences(text: string, files: readonly AttachedFile[]): string {
+  const body = text.trimEnd();
+  const appended: string[] = [];
+  for (const file of files) {
+    if (!file.reference.trim()) continue;
+    if (body.includes(`@${file.reference}`) || appended.includes(file.reference)) continue;
+    appended.push(file.reference);
+  }
+  if (!appended.length) return text;
+  const tokens = appended.map(referenceToken).join(" ");
+  return body ? `${body} ${tokens}` : tokens;
+}
+
 /** Remove the given references from the composer text, matching the exact token. */
 export function stripAttachmentReferences(text: string, values: readonly string[]): string {
   let next = text;

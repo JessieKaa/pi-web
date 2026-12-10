@@ -957,5 +957,8 @@ export const enLocale: LocalePlugin = {
     // project group strip scroll
     "sidebar.groupScrollLeft": "Scroll groups left",
     "sidebar.groupScrollRight": "Scroll groups right",
+
+    // attached file chips
+    "chat.removeAttachment": "Remove attachment: {name}",
   },
 };

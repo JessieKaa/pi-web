@@ -54,11 +54,12 @@ import {
   isBase64ImageWithinLimits,
 } from "@/lib/image-attachments";
 import {
-  buildEntriesFromFiles, buildAtInsertText, buildAtMentionText, extractAtQuery, filterFileEntries,
+  buildEntriesFromFiles, buildAtInsertText, extractAtQuery, filterFileEntries,
   type AtQueryMatch, type FileIndexEntry,
 } from "@/lib/file-fuzzy";
-import { attachmentReference, partitionAttachments, stripAttachmentReferences, MAX_ATTACHMENT_FILE_BYTES } from "@/lib/attachment-intake";
+import { attachmentReference, partitionAttachments, MAX_ATTACHMENT_FILE_BYTES } from "@/lib/attachment-intake";
 import { resolveUploadDirectory, uploadFilesToDirectory, undoUploadedFiles } from "@/lib/attachment-upload";
+import { canAddAttachmentFile, withAttachmentReferences, type AttachedFile } from "@/lib/attachment-intake";
 import { readUploadDestination } from "@/lib/upload-preferences";
 import { DialogShell } from "./DialogShell";
 import { FolderIcon, getFileIcon } from "./FileIcons";
@@ -788,7 +789,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [uploadError, setUploadError] = useState<string | null>(null);
   // Undo metadata is deliberately not persisted in draft-store: it is transient,
   // and a restored draft must never offer to delete an old upload.
-  const [uploadBatch, setUploadBatch] = useState<{ directory: string; files: { name: string; reference: string }[] } | null>(null);
+  const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>(() => (
+    draftKey ? getDraft(draftKey)?.attachments ?? [] : []
+  ));
+  const attachedFilesRef = useRef(attachedFiles);
+  attachedFilesRef.current = attachedFiles;
   const [confirmation, setConfirmation] = useState<{ conflicts: string[]; nonReplaceable: string[]; resolve: (replace: boolean) => void } | null>(null);
   const confirmationRef = useRef<typeof confirmation>(null);
   const uploadBusyRef = useRef(false);
@@ -877,6 +882,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         value: valueRef.current,
         images: attachedImagesRef.current.map(imageToDraftImage),
         sessionReferences: sessionReferencesRef.current,
+        attachments: attachedFilesRef.current,
       };
       const moved = rekeyStoredDraft(previousKey, nextKey, currentDraft) ?? { value: "", images: [] };
       const unchanged = moved.value === currentDraft.value
@@ -895,6 +901,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       setValue(moved.value);
       sessionReferencesRef.current = moved.sessionReferences ?? [];
       setSessionReferences(sessionReferencesRef.current);
+      attachedFilesRef.current = moved.attachments ?? [];
+      setAttachedFiles(attachedFilesRef.current);
       setAttachedImages((current) => {
         current.forEach(revokeImagePreview);
         return movedImages;
@@ -1044,11 +1052,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   }, []);
   useEffect(() => () => { confirmationRef.current?.resolve(false); }, []);
   useEffect(() => {
-    if (!uploadBatch) return;
-    const timer = window.setTimeout(() => setUploadBatch(null), 10000);
-    return () => window.clearTimeout(timer);
-  }, [uploadBatch]);
-  useEffect(() => {
     if (!attachMenuOpen) return;
     const close = (event: MouseEvent) => {
       if (!attachMenuRef.current?.contains(event.target as Node)) setAttachMenuOpen(false);
@@ -1086,44 +1089,38 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         if (result.aborted) reports.push(t("files.uploadCancel"));
         if (reports.length) setUploadError(reports.join("\n"));
         if (!result.uploaded.length || startingDraft !== draftKeyRef.current || startingEpoch !== uploadEpochRef.current) return;
-        const ta = textareaRef.current;
-        const current = valueRef.current;
-        // Re-uploading a file that is already referenced should not add the same
-        // token twice; the undo batch still tracks it so the toast stays honest.
-        const batch = result.uploaded
-          .map((file) => ({ name: file.name, reference: attachmentReference(file.path, cwd).value }))
-          .filter((file) => !current.includes(`@${file.reference}`));
-        const start = ta?.selectionStart ?? current.length;
-        const end = ta?.selectionEnd ?? current.length;
-        const prefix = start > 0 && !/\s/.test(current[start - 1]) ? " " : "";
-        const tokens = batch.map((file) => buildAtMentionText(file.reference, false)).join("");
-        if (!tokens) { setUploadBatch({ directory: target.directory, files: batch }); return; }
-        const next = current.slice(0, start) + prefix + tokens + current.slice(end);
-        // Text-only uploads do not exit bash mode; @ is ordinary shell text there.
-        valueRef.current = next;
-        setValue(next);
-        setAtQuery(null);
-        setUploadBatch({ directory: target.directory, files: batch });
-        requestAnimationFrame(() => { ta?.setSelectionRange(start + prefix.length + tokens.length, start + prefix.length + tokens.length); });
+        // Files become chips (like `#` session references); the `@path` tokens are
+        // appended to the message only when it is sent.
+        const batch: AttachedFile[] = result.uploaded.map((file) => ({
+          id: `${file.directory}:${file.name}`,
+          name: file.name,
+          directory: file.directory,
+          path: file.path,
+          reference: attachmentReference(file.path, cwd).value,
+        }));
+        setAttachedFiles((current) => {
+          const next = [...current];
+          for (const file of batch) if (canAddAttachmentFile(next, file.path)) next.push(file);
+          attachedFilesRef.current = next;
+          return next;
+        });
       } catch (error) {
         setUploadError(error instanceof Error ? error.message : String(error));
       } finally { uploadBusyRef.current = false; }
     })();
   }, [compact, cwd, processImageFiles, t]);
 
-  const undoUpload = useCallback(async () => {
-    if (!uploadBatch) return;
-    const batch = uploadBatch;
-    setUploadBatch(null);
-    const result = await undoUploadedFiles(batch.directory, batch.files.map((file) => file.name));
-    if (result.reports.length) setUploadError(result.reports.join("\n"));
-    const removed = new Set(result.removed);
-    setValue((current) => {
-      const next = stripAttachmentReferences(current, batch.files.filter((file) => removed.has(file.name)).map((file) => file.reference));
-      valueRef.current = next;
+  // Dropping a chip deletes the file it uploaded, like the `#` chip drops the quote.
+  const removeAttachedFile = useCallback((file: AttachedFile) => {
+    setAttachedFiles((current) => {
+      const next = current.filter((candidate) => candidate.path !== file.path);
+      attachedFilesRef.current = next;
       return next;
     });
-  }, [uploadBatch]);
+    void undoUploadedFiles(file.directory, [file.name]).then((result) => {
+      if (result.reports.length) setUploadError(result.reports.join("\n"));
+    });
+  }, []);
 
 
   const removeImage = useCallback((index: number) => {
@@ -1146,10 +1143,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   const clearInput = useCallback(() => {
     uploadEpochRef.current += 1;
-    setUploadBatch(null);
     valueRef.current = "";
     sessionReferencesRef.current = [];
     setSessionReferences([]);
+    attachedFilesRef.current = [];
+    setAttachedFiles([]);
     setHashMenuOpen(false);
     setHashCaret(null);
     setValue("");
@@ -1169,8 +1167,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       value,
       images: attachedImages.map(imageToDraftImage),
       sessionReferences,
+      attachments: attachedFiles,
     });
-  }, [attachedImages, draftKey, value, sessionReferences]);
+  }, [attachedFiles, attachedImages, draftKey, value, sessionReferences]);
 
   useEffect(() => {
     const previousDraftKey = draftKeyRef.current;
@@ -1187,7 +1186,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const draft = draftKey ? getDraft(draftKey) : null;
     draftKeyRef.current = draftKey;
     uploadEpochRef.current += 1;
-    setUploadBatch(null);
     const nextValue = draft?.value ?? "";
     const nextImages = draftImagesToAttachedImages(draft?.images);
     valueRef.current = nextValue;
@@ -1195,6 +1193,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     setValue(nextValue);
     sessionReferencesRef.current = draft?.sessionReferences ?? [];
     setSessionReferences(sessionReferencesRef.current);
+    attachedFilesRef.current = draft?.attachments ?? [];
+    setAttachedFiles(attachedFilesRef.current);
     setHashCaret(null);
     setHashMenuOpen(false);
     setAtQuery(null);
@@ -1223,12 +1223,13 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   }, [isStreaming]);
 
   const handleSend = useCallback(async () => {
-    const msg = withSessionReferences(value.trim(), sessionReferences);
+    const msg = withAttachmentReferences(withSessionReferences(value.trim(), sessionReferences), attachedFiles);
     if (!msg && !attachedImages.length) return;
     if (isStreaming || builtinCommandPending) return;
     if (referenceConflict) return;
     onAudioUnlock?.();
-    if (!attachedImages.length && msg.startsWith("/") && onBuiltinCommand) {
+    // A builtin command must see the raw slash text, without appended @references.
+    if (!attachedImages.length && attachedFiles.length === 0 && msg.startsWith("/") && onBuiltinCommand) {
       setBuiltinCommandPending(true);
       clearInput();
       try {
@@ -1248,7 +1249,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     }
     clearInput();
     onSend(msg, attachedImages.length ? attachedImages : undefined);
-  }, [value, sessionReferences, attachedImages, isStreaming, builtinCommandPending, onBuiltinCommand, onSend, clearInput, onAudioUnlock, referenceConflict]);
+  }, [value, sessionReferences, attachedFiles, attachedImages, isStreaming, builtinCommandPending, onBuiltinCommand, onSend, clearInput, onAudioUnlock, referenceConflict]);
 
   const slashQuery = !compact && value.startsWith("/") && !/\s/.test(value.slice(1))
     ? value.slice(1).toLowerCase()
@@ -1522,7 +1523,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
    */
   const sendQueued = useCallback((accelerated: boolean) => {
     if (referenceConflict) return;
-    const msg = withSessionReferences(value.trim(), sessionReferences);
+    const msg = withAttachmentReferences(withSessionReferences(value.trim(), sessionReferences), attachedFiles);
     if (!msg && !attachedImages.length) return;
     onAudioUnlock?.();
     const images = attachedImages.length ? attachedImages : undefined;
@@ -1539,7 +1540,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       clearInput();
       onFollowUp(msg, images);
     }
-  }, [value, attachedImages, onPromptWithStreamingBehavior, onSteer, onFollowUp, clearInput, onAudioUnlock, sessionReferences, referenceConflict]);
+  }, [value, attachedFiles, attachedImages, onPromptWithStreamingBehavior, onSteer, onFollowUp, clearInput, onAudioUnlock, sessionReferences, referenceConflict]);
 
   // DSH queue strip data: steering items first (pi drains them first), then follow-ups.
   const queueItems: QueueDockItem[] = React.useMemo(() => [
@@ -2060,7 +2061,16 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       </DialogShell>}
       <div style={{ maxWidth: isMobile ? undefined : 780, margin: "0 auto" }}>
         {uploadError && <div className="compaction-feedback is-error" role="alert">{uploadError}</div>}
-        {uploadBatch && <div className="attachment-undo" role="status">{t("chat.uploadedFiles", { count: uploadBatch.files.length })} · <button type="button" onClick={() => void undoUpload()}>{t("chat.undoUpload")}</button></div>}
+        {attachedFiles.length > 0 && (
+          <div data-attachment-chips="" style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+            {attachedFiles.map((file) => (
+              <span key={file.id} title={file.path} style={{ display: "inline-flex", alignItems: "center", gap: 4, maxWidth: "100%", border: "1px solid var(--border)", borderRadius: 6, padding: "3px 6px", color: "var(--text-muted)", fontSize: "var(--text-meta)" }}>
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>@ {file.name}</span>
+                <button type="button" aria-label={t("chat.removeAttachment", { name: file.name })} onClick={() => removeAttachedFile(file)} style={{ display: "flex", background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: 2 }}><X size={12} /></button>
+              </span>
+            ))}
+          </div>
+        )}
         <ModelErrorBanner error={modelError} />
         <ModelScopeWarningBanner warnings={modelScopeWarnings} />
         {/* Retry banner */}
@@ -3039,17 +3049,17 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             <button
               className="composer-icon-hit"
               onClick={handleSend}
-              disabled={referenceConflict || (!value.trim() && !attachedImages.length && !sessionReferences.length)}
+              disabled={referenceConflict || (!value.trim() && !attachedImages.length && !sessionReferences.length && !attachedFiles.length)}
               style={{
                 flexShrink: 0,
                 display: "flex", alignItems: "center", justifyContent: "center",
                 width: 28, height: 28,
                 padding: 0,
-                background: (value.trim() || attachedImages.length || sessionReferences.length) ? "var(--text)" : "var(--bg-panel)",
+                background: (value.trim() || attachedImages.length || sessionReferences.length || attachedFiles.length) ? "var(--text)" : "var(--bg-panel)",
                 border: "none",
                 borderRadius: 999,
-                color: (value.trim() || attachedImages.length || sessionReferences.length) ? "var(--bg)" : "var(--text-dim)",
-                cursor: (value.trim() || attachedImages.length || sessionReferences.length) ? "pointer" : "not-allowed",
+                color: (value.trim() || attachedImages.length || sessionReferences.length || attachedFiles.length) ? "var(--bg)" : "var(--text-dim)",
+                cursor: (value.trim() || attachedImages.length || sessionReferences.length || attachedFiles.length) ? "pointer" : "not-allowed",
                 transition: "background 0.15s, color 0.15s",
               }}
               title={t("chat.send")}

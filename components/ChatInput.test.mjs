@@ -550,7 +550,7 @@ test("sizes the @ file picker against the visible composer area", async () => {
 test("clears slash commands before waiting for a builtin handler", async () => {
   const source = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
   const start = source.indexOf("const handleSend = useCallback");
-  const end = source.indexOf("}, [value, sessionReferences, attachedImages", start);
+  const end = source.indexOf("}, [value, sessionReferences, attachedFiles, attachedImages", start);
   const handleSend = source.slice(start, end);
   const clearAt = handleSend.indexOf("clearInput()");
   const awaitAt = handleSend.indexOf("await onBuiltinCommand");
@@ -574,7 +574,7 @@ test("# picker loads lazily once, filters sessions, inserts chips, and wraps all
   assert.match(source, /applySessionCompletion\(hashMatches\[hashActiveIndex\]\)/);
   assert.match(source, /subscribeUpwardMenuMaxHeight\(menu, setHashMenuMaxHeight\)/);
   assert.match(source, /sessionReference\.remove/);
-  assert.equal((source.match(/const msg = withSessionReferences\(value\.trim\(\), sessionReferences\)/g) ?? []).length, 2);
+  assert.equal((source.match(/const msg = withAttachmentReferences\(withSessionReferences\(value\.trim\(\), sessionReferences\), attachedFiles\)/g) ?? []).length, 2);
   assert.ok(source.indexOf("data-session-reference-chips") < source.indexOf("<textarea"));
   const completion = source.slice(source.indexOf("const applySessionCompletion"), source.indexOf("// ── @ file autocomplete"));
   assert.match(completion, /setSessionReferences/);
@@ -608,7 +608,7 @@ test("reference chips survive draft storage, rekeying and composer remounts", ()
   clearDraft(nextKey);
 });
 
-test("attach menu, pickers, upload and undo share the intake contracts", async () => {
+test("attach menu, pickers and uploads share the intake contracts", async () => {
   const source = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
   assert.match(source, /onClick=\{\(\) => setAttachMenuOpen\(\(open\) => !open\)\}/);
   assert.match(source, /t\("chat.attachImage"\)/);
@@ -616,14 +616,27 @@ test("attach menu, pickers, upload and undo share the intake contracts", async (
   assert.match(source, /ref=\{fileInputRef\}[\s\S]*?accept="image\/\*"/);
   assert.match(source, /ref=\{uploadInputRef\} type="file" multiple hidden/);
   assert.match(source, /partitionAttachments\(files, \{ maxBytes: MAX_ATTACHMENT_FILE_BYTES \}\)/);
-  assert.match(source, /batch.map\(\(file\) => buildAtMentionText\(file.reference, false\)\)/);
-  assert.match(source, /undoUploadedFiles\(batch.directory, batch.files.map/);
-  assert.match(source, /stripAttachmentReferences\(current, batch.files.filter/);
-  assert.match(source, /if \(!result.uploaded.length \|\| startingDraft !== draftKeyRef.current \|\| startingEpoch !== uploadEpochRef.current\) return/);
   assert.match(source, /confirmReplace:/);
+  assert.match(source, /if \(!result.uploaded.length \|\| startingDraft !== draftKeyRef.current \|\| startingEpoch !== uploadEpochRef.current\) return/);
 });
 
-test("uploaded references are inserted once and removed after undo", async () => {
+test("uploaded files become chips and are @-referenced only when sent", async () => {
+  const source = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  // The chip list mirrors `#` references: same wrapper shape, an X per chip.
+  assert.match(source, /data-attachment-chips=""/);
+  assert.match(source, /onClick=\{\(\) => removeAttachedFile\(file\)\}/);
+  assert.match(source, /aria-label=\{t\("chat\.removeAttachment", \{ name: file\.name \}\)\}/);
+  // Removing a chip deletes the file it uploaded.
+  assert.match(source, /undoUploadedFiles\(file\.directory, \[file\.name\]\)/);
+  // Nothing is written into the textarea at upload time; tokens are appended on send.
+  assert.doesNotMatch(source, /buildAtMentionText/);
+  assert.equal((source.match(/const msg = withAttachmentReferences\(/g) ?? []).length, 2);
+  // Chips survive draft rekeying and reloads.
+  assert.match(source, /attachments: attachedFiles/);
+  assert.match(source, /getDraft\(draftKey\)\?\.attachments/);
+});
+
+test("uploaded references build @ tokens and strip cleanly", async () => {
   const { attachmentReference, stripAttachmentReferences, partitionAttachments, MAX_ATTACHMENT_FILE_BYTES } = await jiti.import("../lib/attachment-intake.ts");
   const { buildAtMentionText } = await jiti.import("../lib/file-fuzzy.ts");
   const references = ["/repo/a.txt", "/tmp/b file.txt"].map((path) => attachmentReference(path, "/repo").value);
@@ -634,9 +647,11 @@ test("uploaded references are inserted once and removed after undo", async () =>
   assert.deepEqual(partitionAttachments([tooLarge]).rejected.map((item) => item.name), ["big.txt"]);
 });
 
-test("uploads skip references the composer already has", async () => {
+test("re-uploading the same file does not stack duplicate chips", async () => {
   const source = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
-  // Re-uploading a replaced file must not append the same @token twice.
-  assert.match(source, /\.filter\(\(file\) => !current\.includes\(`@\$\{file\.reference\}`\)\)/);
-  assert.match(source, /if \(!tokens\) \{ setUploadBatch\(\{ directory: target\.directory, files: batch \}\); return; \}/);
+  assert.match(source, /canAddAttachmentFile\(next, file\.path\)/);
+  const { canAddAttachmentFile } = await jiti.import("../lib/attachment-intake.ts");
+  const file = { id: "d:a", name: "a", directory: "/d", path: "/d/a", reference: "a" };
+  assert.equal(canAddAttachmentFile([file], "/d/a"), false);
+  assert.equal(canAddAttachmentFile([file], "/d/b"), true);
 });

@@ -4,6 +4,7 @@ import {
 } from "./image-attachments";
 
 import { canAddSessionReference, type SessionReferenceTarget } from "./session-reference-target";
+import { canAddAttachmentFile, type AttachedFile } from "./attachment-intake";
 
 export interface ChatDraftImage {
   data: string;
@@ -14,6 +15,8 @@ export interface ChatDraft {
   value: string;
   images: ChatDraftImage[];
   sessionReferences?: SessionReferenceTarget[];
+  /** Uploaded files still attached as chips; the reference lives here, not in the text. */
+  attachments?: AttachedFile[];
 }
 
 const drafts = new Map<string, ChatDraft>();
@@ -23,11 +26,12 @@ function cloneDraft(draft: ChatDraft): ChatDraft {
     value: draft.value,
     images: draft.images.map((image) => ({ ...image })),
     ...(draft.sessionReferences?.length ? { sessionReferences: draft.sessionReferences.map((target) => ({ ...target })) } : {}),
+    ...(draft.attachments?.length ? { attachments: draft.attachments.map((file) => ({ ...file })) } : {}),
   };
 }
 
 function isEmptyDraft(draft: ChatDraft): boolean {
-  return !draft.value && draft.images.length === 0 && !draft.sessionReferences?.length;
+  return !draft.value && draft.images.length === 0 && !draft.sessionReferences?.length && !draft.attachments?.length;
 }
 
 export function getDraft(key: string): ChatDraft | null {
