@@ -95,3 +95,12 @@ test("both locales append all upload keys as one contiguous block", () => {
     assert.match(source.slice(Math.max(0, start - 160), start), /\/\/[^\n]*\n\s*$/);
   }
 });
+
+test("the panel's empty state offers the picker and explains drag-drop", async () => {
+  const shell = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
+  assert.match(shell, /fileUploadRef\.current\?\.openPicker\(\)/);
+  assert.match(shell, /disabled=\{!uploadDirectory\}/);
+  assert.match(shell, /files\.uploadNeedsCwd/);
+  assert.match(shell, /files\.uploadDrop/);
+  assert.match(button, /openPicker: \(\) => inputRef\.current\?\.click\(\)/);
+});

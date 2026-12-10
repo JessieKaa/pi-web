@@ -891,6 +891,7 @@ export const zhCNLocale: LocalePlugin = {
     // 文件面板上传（仅查看和上传）。
     "files.upload": "上传文件",
     "files.uploadInProgress": "正在上传…",
+    "files.uploadNeedsCwd": "请先打开项目或文件，上传需要目标目录。",
     "files.uploadDrop": "拖放非图片文件以上传",
     "files.uploadFailed": "无法上传文件。",
     "files.uploadFileLimit": "每个上传文件不能超过 25MB。",

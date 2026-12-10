@@ -891,6 +891,7 @@ export const enLocale: LocalePlugin = {
     // File panel uploads (view + upload only).
     "files.upload": "Upload files",
     "files.uploadInProgress": "Uploading…",
+    "files.uploadNeedsCwd": "Open a project or a file first; uploads need a folder.",
     "files.uploadDrop": "Drop non-image files to upload",
     "files.uploadFailed": "Could not upload files.",
     "files.uploadFileLimit": "Each upload must be 25MB or smaller.",

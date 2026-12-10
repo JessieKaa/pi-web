@@ -21,6 +21,7 @@ import { Network,
   RefreshCw,
   Settings,
   ShieldAlert,
+  Upload,
   WandSparkles,
   X,
 } from "lucide-react";
@@ -2551,8 +2552,19 @@ export function AppShell() {
             />
             </Suspense>
           ) : (
-            <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-dim)", fontSize: "var(--text-meta)" }}>
-               {translate("files.noneOpen")}
+            <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10, color: "var(--text-dim)", fontSize: "var(--text-meta)", padding: 16, textAlign: "center" }}>
+              <span>{translate("files.noneOpen")}</span>
+              <button
+                type="button"
+                className="settings-secondary-button"
+                onClick={() => fileUploadRef.current?.openPicker()}
+                disabled={!uploadDirectory}
+                title={uploadDirectory ? translate("files.upload") : translate("files.uploadNeedsCwd")}
+              >
+                <Upload size={14} strokeWidth={2} aria-hidden="true" />
+                {translate("files.upload")}
+              </button>
+              <span>{uploadDirectory ? translate("files.uploadDrop") : translate("files.uploadNeedsCwd")}</span>
             </div>
           )}
         </div>

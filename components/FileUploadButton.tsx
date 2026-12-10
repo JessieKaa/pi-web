@@ -15,6 +15,8 @@ type FileUploadButtonProps = {
 
 export type FileUploadButtonHandle = {
   uploadFiles: (files: File[]) => Promise<void>;
+  /** Open the picker — used by the panel's empty state, which has no tab bar button. */
+  openPicker: () => void;
 };
 
 type UploadResponse = {
@@ -114,7 +116,7 @@ export const FileUploadButton = forwardRef<FileUploadButtonHandle, FileUploadBut
     }
   }
 
-  useImperativeHandle(ref, () => ({ uploadFiles }));
+  useImperativeHandle(ref, () => ({ uploadFiles, openPicker: () => inputRef.current?.click() }));
 
   return (
     <>
