@@ -5,10 +5,12 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import { resolveLocalFileHref } from "@/lib/file-links";
 import { loopbackProxyHref } from "@/lib/local-proxy";
 import { encodeFilePathForApi } from "@/lib/file-paths";
+import { isPlantumlLang } from "@/lib/plantuml";
 import { markdownRehypePlugins, markdownRemarkPlugins, normalizeDisplayMath } from "@/lib/markdown";
 
 const MermaidBlock = lazy(() => import("./MermaidBlock").then((module) => ({ default: module.MermaidBlock })));
 const CodeBlock = lazy(() => import("./MermaidBlock").then((module) => ({ default: module.CodeBlock })));
+const PlantumlBlock = lazy(() => import("./PlantumlBlock").then((module) => ({ default: module.PlantumlBlock })));
 
 interface MarkdownBodyProps {
   children: string;
@@ -38,6 +40,13 @@ export function MarkdownBody({ children, className, isStreaming, cwd, sessionId,
           return (
             <Suspense fallback={<pre><code>{raw.replace(/\n$/, "")}</code></pre>}>
               <MermaidBlock code={raw.replace(/\n$/, "")} isStreaming={isStreaming} />
+            </Suspense>
+          );
+        }
+        if (isPlantumlLang(lang)) {
+          return (
+            <Suspense fallback={<pre><code>{raw.replace(/\n$/, "")}</code></pre>}>
+              <PlantumlBlock code={raw.replace(/\n$/, "")} isStreaming={isStreaming} />
             </Suspense>
           );
         }

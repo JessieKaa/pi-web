@@ -868,5 +868,14 @@ export const enLocale: LocalePlugin = {
     "settings.queueModesLoadFailed": "Could not load chat queue settings.",
     "settings.queueModesSaveFailed": "Could not save chat queue settings. The previous selection has been restored.",
     "settings.queueModesRetry": "Reload",
+    // PlantUML diagrams — explicit, opt-in remote rendering.
+    "plantuml.render": "Render diagram",
+    "plantuml.privacyNote": "Rendering sends the diagram source to plantuml.com.",
+    "plantuml.showSource": "Show source",
+    "plantuml.hideSource": "Hide source",
+    "plantuml.loading": "Rendering diagram…",
+    "plantuml.error": "Diagram failed to render",
+    "plantuml.retry": "Retry",
+    "plantuml.diagram": "PlantUML diagram",
   },
 };

@@ -868,5 +868,14 @@ export const zhCNLocale: LocalePlugin = {
     "settings.queueModesLoadFailed": "无法加载聊天队列设置。",
     "settings.queueModesSaveFailed": "无法保存聊天队列设置，已恢复之前的选择。",
     "settings.queueModesRetry": "重新加载",
+    // PlantUML diagrams — explicit, opt-in remote rendering.
+    "plantuml.render": "渲染图表",
+    "plantuml.privacyNote": "渲染会将图表源码发送到 plantuml.com。",
+    "plantuml.showSource": "显示源码",
+    "plantuml.hideSource": "隐藏源码",
+    "plantuml.loading": "正在渲染图表…",
+    "plantuml.error": "图表渲染失败",
+    "plantuml.retry": "重试",
+    "plantuml.diagram": "PlantUML 图表",
   },
 };
