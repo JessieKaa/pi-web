@@ -723,11 +723,11 @@ export function SettingsPage({
           </button>
         </section>
         <section className="settings-form-section">
-          <label className="settings-form-label" htmlFor="settings-upload-destination"><Upload size={16} aria-hidden="true" /><div><strong>{t("settings.uploadDestination")}</strong><span>{t("settings.uploadDestinationDescription")}</span></div></label>
+          <label className="settings-form-label" htmlFor="settings-upload-destination"><Upload size={16} aria-hidden="true" /><div><strong>{t("settings.uploadDestination")}</strong><span>{t("settings.uploadDestinationDescription")} {t("i18n.default")}: {t("settings.uploadDestination_temp")}.</span></div></label>
           <select
             id="settings-upload-destination"
             value={uploadDestination}
-            onChange={(event) => onUploadDestinationChange(parseUploadDestination(event.target.value) ?? "contextual")}
+            onChange={(event) => onUploadDestinationChange(parseUploadDestination(event.target.value) ?? "temp")}
           >
             {UPLOAD_DESTINATIONS.map((destination) => (
               <option key={destination} value={destination}>{t(`settings.uploadDestination_${destination}`)}</option>
