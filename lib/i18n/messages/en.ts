@@ -921,5 +921,21 @@ export const enLocale: LocalePlugin = {
 
     // lazy MCP
     "chat.commandMcpConnect": "Connect an MCP server to this session",
+
+    // Project group tabs
+    "sidebar.groupAll": "All",
+    "sidebar.groupNew": "New group",
+    "sidebar.groupRename": "Rename group",
+    "sidebar.groupDelete": "Delete group",
+    "sidebar.groupDeleteConfirm": "Delete the group \"{name}\"? Its projects move back to 全部.",
+    "sidebar.groupNamePlaceholder": "Group name",
+    "sidebar.groupLimit": "Maximum 30 groups",
+    "sidebar.groupMenu": "Group actions",
+    "sidebar.groupMoveLeft": "Move left",
+    "sidebar.groupMoveRight": "Move right",
+    "sidebar.groupRunning": "Group has a running session",
+    "sidebar.groupUnread": "Group has an unread session",
+    "sidebar.groupAssigned": "Grouped: {name}",
+    "sidebar.groupUngrouped": "Ungrouped",
   },
 };
