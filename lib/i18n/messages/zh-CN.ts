@@ -887,5 +887,6 @@ export const zhCNLocale: LocalePlugin = {
     "sessionReference.messages": "{count} 条消息",
     "sessionReference.omitted": "已省略 {count} 条",
     "sessionReference.shellUnsupported": "运行 Shell 命令前请先移除会话引用。",
+    "sessionReference.commandUnsupported": "发送斜杠命令前请先移除会话引用。",
   },
 };

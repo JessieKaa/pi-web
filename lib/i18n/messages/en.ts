@@ -887,5 +887,6 @@ export const enLocale: LocalePlugin = {
     "sessionReference.messages": "{count} messages",
     "sessionReference.omitted": "{count} omitted",
     "sessionReference.shellUnsupported": "Remove session references before running a shell command.",
+    "sessionReference.commandUnsupported": "Remove session references before sending a slash command.",
   },
 };

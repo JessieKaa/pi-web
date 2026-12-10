@@ -579,7 +579,7 @@ test("# picker loads lazily once, filters sessions, inserts chips, and wraps all
   const completion = source.slice(source.indexOf("const applySessionCompletion"), source.indexOf("// ── @ file autocomplete"));
   assert.match(completion, /setSessionReferences/);
   assert.doesNotMatch(completion, /sessionReferenceToken|withSessionReferences/);
-  assert.match(source, /if \(referenceShellConflict\) return/);
+  assert.match(source, /if \(referenceConflict\) return/);
 });
 
 test("reference chips survive draft storage, rekeying and composer remounts", () => {

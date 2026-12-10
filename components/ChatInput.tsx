@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState, useCallback, useEffect, useLayoutEffect, useImperativeHandle, forwardRef, KeyboardEvent } from "react";
+import React, { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo, useImperativeHandle, forwardRef, KeyboardEvent } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -31,6 +31,7 @@ import {
   canAddSessionReference, MAX_SESSION_REFERENCES, referenceTitle, withSessionReferences,
   type SessionReferenceTarget,
 } from "@/lib/session-reference-target";
+import { findSessionReferenceQuery } from "@/lib/session-reference-query";
 import {
   clearDraft,
   getDraft,
@@ -724,13 +725,17 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     draftKey ? getDraft(draftKey)?.sessionReferences ?? [] : []
   ));
   const referenceShellConflict = bashMode && sessionReferences.length > 0;
+  // A slash-command draft never expands session references (builtin commands
+  // parse their own arguments), so keep them from being silently dropped.
+  const referenceCommandConflict = sessionReferences.length > 0 && value.trimStart().startsWith("/");
+  const referenceConflict = referenceShellConflict || referenceCommandConflict;
   const sessionReferencesRef = useRef(sessionReferences);
   sessionReferencesRef.current = sessionReferences;
   const [hashCaret, setHashCaret] = useState<number | null>(null);
-  const hashMatch = !compact && !bashMode
-    ? /(?:^|\s)#([^\s#]*)$/.exec(value.slice(0, hashCaret ?? value.length))
-    : null;
-  const hashQuery = hashMatch ? { query: hashMatch[1], start: hashMatch.index + hashMatch[0].indexOf("#") } : null;
+  const hashQuery = useMemo(
+    () => (!compact && !bashMode ? findSessionReferenceQuery(value, hashCaret ?? value.length) : null),
+    [bashMode, compact, hashCaret, value],
+  );
   const hashKey = hashQuery ? `${hashQuery.start}:${hashQuery.query}` : null;
   const [hashMenuOpen, setHashMenuOpen] = useState(false);
   const [hashActiveIndex, setHashActiveIndex] = useState(0);
@@ -1110,7 +1115,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const msg = withSessionReferences(value.trim(), sessionReferences);
     if (!msg && !attachedImages.length) return;
     if (isStreaming || builtinCommandPending) return;
-    if (referenceShellConflict) return;
+    if (referenceConflict) return;
     onAudioUnlock?.();
     if (!attachedImages.length && msg.startsWith("/") && onBuiltinCommand) {
       setBuiltinCommandPending(true);
@@ -1132,7 +1137,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     }
     clearInput();
     onSend(msg, attachedImages.length ? attachedImages : undefined);
-  }, [value, sessionReferences, attachedImages, isStreaming, builtinCommandPending, onBuiltinCommand, onSend, clearInput, onAudioUnlock, referenceShellConflict]);
+  }, [value, sessionReferences, attachedImages, isStreaming, builtinCommandPending, onBuiltinCommand, onSend, clearInput, onAudioUnlock, referenceConflict]);
 
   const slashQuery = !compact && value.startsWith("/") && !/\s/.test(value.slice(1))
     ? value.slice(1).toLowerCase()
@@ -1405,7 +1410,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
    * interject — pi executes extension commands immediately and cannot queue them.
    */
   const sendQueued = useCallback((accelerated: boolean) => {
-    if (referenceShellConflict) return;
+    if (referenceConflict) return;
     const msg = withSessionReferences(value.trim(), sessionReferences);
     if (!msg && !attachedImages.length) return;
     onAudioUnlock?.();
@@ -1423,7 +1428,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       clearInput();
       onFollowUp(msg, images);
     }
-  }, [value, attachedImages, onPromptWithStreamingBehavior, onSteer, onFollowUp, clearInput, onAudioUnlock, sessionReferences, referenceShellConflict]);
+  }, [value, attachedImages, onPromptWithStreamingBehavior, onSteer, onFollowUp, clearInput, onAudioUnlock, sessionReferences, referenceConflict]);
 
   // DSH queue strip data: steering items first (pi drains them first), then follow-ups.
   const queueItems: QueueDockItem[] = React.useMemo(() => [
@@ -2432,6 +2437,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               {t("sessionReference.shellUnsupported")}
             </div>
           )}
+          {referenceCommandConflict && (
+            <div role="alert" style={{ color: "var(--text-muted)", fontSize: "var(--text-meta)" }}>
+              {t("sessionReference.commandUnsupported")}
+            </div>
+          )}
           <textarea
             ref={textareaRef}
             value={value}
@@ -2845,7 +2855,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 <button
                   className="composer-icon-hit"
                   onClick={() => sendQueued(false)}
-                  disabled={referenceShellConflict}
+                  disabled={referenceConflict}
                   title={t("chat.queueTitleMobile")}
                   aria-label={t("chat.queue")}
                   style={{
@@ -2862,7 +2872,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 <button
                   className="composer-icon-hit"
                   onClick={() => sendQueued(true)}
-                  disabled={referenceShellConflict}
+                  disabled={referenceConflict}
                   title={t(isMobile ? "chat.interjectTitleMobile" : "chat.interjectTitle")}
                   aria-label={t("chat.interject")}
                   style={roundComposerButton}
@@ -2897,7 +2907,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             <button
               className="composer-icon-hit"
               onClick={handleSend}
-              disabled={referenceShellConflict || (!value.trim() && !attachedImages.length && !sessionReferences.length)}
+              disabled={referenceConflict || (!value.trim() && !attachedImages.length && !sessionReferences.length)}
               style={{
                 flexShrink: 0,
                 display: "flex", alignItems: "center", justifyContent: "center",
@@ -2921,7 +2931,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           <button
             type="button"
             onClick={handleSend}
-            disabled={referenceShellConflict || (!value.trim() && !sessionReferences.length)}
+            disabled={referenceConflict || (!value.trim() && !sessionReferences.length)}
           >
             {t("chat.send")}
           </button>

@@ -13,6 +13,11 @@ export type SessionReferenceSegment = {
 };
 export type SessionReferenceTextSegment = { kind: "text"; text: string };
 
+/** Expansion escapes reserved tag prefixes in the body; show the original text. */
+function decodeBody(value: string): string {
+  return value.replace(/&lt;(\/?session-reference)/gi, "<$1");
+}
+
 function decodeAttribute(value: string): string {
   return value.replace(/&(amp|lt|gt|quot|apos);/g, (_, entity: string) => (
     { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }[entity]!
@@ -60,7 +65,11 @@ export function splitSessionReferenceSegments(text: string): (SessionReferenceTe
       depth--;
       if (depth) continue;
       if (opening.index > start) segments.push({ kind: "text", text: text.slice(start, opening.index) });
-      segments.push({ kind: "reference", ...opening.attributes, body: text.slice(opening.bodyStart, index).replace(/^\n|\n$/g, "") });
+      segments.push({
+        kind: "reference",
+        ...opening.attributes,
+        body: decodeBody(text.slice(opening.bodyStart, index).replace(/^\n|\n$/g, "")),
+      });
       start = index + match[0].length;
       // Code in a quoted transcript cannot change the following prose's scope.
       protectionOffset = start;

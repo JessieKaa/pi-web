@@ -23,6 +23,24 @@ function xmlEscape(value: string): string {
   return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[char]!);
 }
 
+/** Slice escaped text without leaving half an `&lt;` entity at the edge. */
+function safeSliceEscaped(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const slice = text.slice(0, limit);
+  const amp = slice.lastIndexOf("&");
+  if (amp !== -1 && limit - amp < 6 && !slice.slice(amp).startsWith("&lt;")) return slice.slice(0, amp);
+  return slice;
+}
+
+/**
+ * A quoted transcript is plain text, but it may itself contain the delimiter
+ * (a conversation about this feature). Escape only the reserved tag prefixes so
+ * the body cannot close or reopen the block; the renderer decodes them back.
+ */
+export function escapeReferenceDelimiters(text: string): string {
+  return text.replace(/<(\/?session-reference)/gi, "&lt;$1");
+}
+
 /** Caps include the delimiter and note, not the user's original text. */
 export async function expandSessionReferences(
   text: string,
@@ -56,19 +74,20 @@ export async function expandSessionReferences(
       let opening = openingFor(excerpt);
       let bodyRoom = room - opening.length - closing.length;
       if (bodyRoom < 0) continue;
-      if (resolved.fitTranscript && excerpt.text.length > bodyRoom) {
-        // Metadata and the note consume budget too. Re-select the head/tail,
-        // rather than chopping the newest message off an already fitted quote.
+      const bodyOf = (value: SessionReferenceTranscript) => escapeReferenceDelimiters(value.text);
+      if (resolved.fitTranscript && bodyOf(excerpt).length > bodyRoom) {
+        // Metadata, the note and delimiter escaping consume budget too. Re-select
+        // the head/tail, rather than chopping the newest message off a fitted quote.
         let budget = bodyRoom;
         do {
           excerpt = resolved.fitTranscript(budget);
           opening = openingFor(excerpt);
           bodyRoom = room - opening.length - closing.length;
           budget = Math.min(budget - 1, bodyRoom);
-        } while (excerpt.text.length > bodyRoom && budget >= 0);
+        } while (bodyOf(excerpt).length > bodyRoom && budget >= 0);
       }
       if (bodyRoom < 0) continue;
-      const block = opening + excerpt.text.slice(0, bodyRoom) + closing;
+      const block = opening + safeSliceEscaped(bodyOf(excerpt), bodyRoom) + closing;
       output += text.slice(cursor, index) + block;
       cursor = index + match[0].length;
       remaining -= block.length;
@@ -104,6 +123,25 @@ function summarizeMessage(message: { role: string; content?: unknown }): string 
   return parts.length ? `${message.role}: ${parts.join("\n")}` : "";
 }
 
+/** Clip one message, saying so explicitly instead of silently losing its tail. */
+function clipRow(row: string, budget: number): string {
+  if (budget <= 0) return "";
+  if (row.length <= budget) return row;
+  const noteFor = (cut: number) => `\n[... ${cut} chars truncated ...]`;
+  let cut = row.length;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const note = noteFor(cut);
+    const room = budget - note.length;
+    if (room <= 0) return row.slice(0, budget);
+    const nextCut = row.length - room;
+    if (nextCut === cut) return row.slice(0, room) + note;
+    cut = nextCut;
+  }
+  const note = noteFor(cut);
+  const room = budget - note.length;
+  return room > 0 ? row.slice(0, room) + note : row.slice(0, budget);
+}
+
 /** Retain the opening context and the most recent suffix, without model-only thinking. */
 export function sessionReferenceTranscript(
   messages: readonly { role: string; content?: unknown }[],
@@ -116,16 +154,16 @@ export function sessionReferenceTranscript(
   if (full.length <= cap) return { text: full, messages: rows.length, omitted: 0 };
   if (rows.length <= 3) {
     const budget = Math.max(0, Math.floor((cap - (rows.length - 1) * 2) / rows.length));
-    const kept = rows.map((row) => row.slice(0, budget)).filter(Boolean);
+    const kept = rows.map((row) => clipRow(row, budget)).filter(Boolean);
     return { text: kept.join("\n\n"), messages: kept.length, omitted: rows.length - kept.length };
   }
   const marker = (n: number) => `[... ${n} earlier messages omitted ...]`;
   // Reserve marker/separators and half the remaining space for recent messages.
   const available = Math.max(0, cap - marker(rows.length).length - 6);
-  if (available < 4) return { text: rows.at(-1)!.slice(0, cap), messages: 1, omitted: rows.length - 1 };
+  if (available < 4) return { text: clipRow(rows.at(-1)!, cap), messages: 1, omitted: rows.length - 1 };
   const headBudget = Math.floor(available / 4);
-  const head = rows.slice(0, 2).map((row) => row.slice(0, headBudget));
-  const tail = [rows.at(-1)!.slice(0, available - head.join("\n\n").length)];
+  const head = rows.slice(0, 2).map((row) => clipRow(row, headBudget));
+  const tail = [clipRow(rows.at(-1)!, Math.max(0, available - head.join("\n\n").length))];
   let omitted = rows.length - 3;
   for (let i = rows.length - 2; i >= 2; i--) {
     const candidate = [...head, marker(omitted - 1), rows[i], ...tail].join("\n\n");

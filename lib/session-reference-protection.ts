@@ -1,17 +1,34 @@
+/**
+ * The line as Markdown sees it: blockquote and list-container prefixes removed.
+ * A fence nested in `> ~ ` or `- ``` ` is still code, and expanding a token
+ * inside it would disclose the quoted session to the model.
+ */
+function containerContent(line: string): string {
+  let rest = line;
+  for (;;) {
+    const quote = /^ {0,3}> ?/.exec(rest);
+    if (!quote) break;
+    rest = rest.slice(quote[0].length);
+  }
+  const list = /^ {0,3}(?:[-*+]|\d{1,9}[.)])\s+/.exec(rest);
+  return list ? rest.slice(list[0].length) : rest;
+}
+
 /** Small Markdown lexical mask, shared by expansion and display (no Node dependencies). */
 export function sessionReferenceProtection(text: string): Uint8Array {
   const mask = new Uint8Array(text.length);
   let fence: { char: string; length: number } | null = null;
   let offset = 0;
   for (const line of text.split(/(?<=\n)/)) {
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)/.exec(line);
+    const content = containerContent(line);
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)/.exec(content);
     if (fence) {
       mask.fill(1, offset, offset + line.length);
       if (marker && marker[1][0] === fence.char && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
     } else if (marker && (marker[1][0] !== "`" || !marker[2].includes("`"))) {
       fence = { char: marker[1][0], length: marker[1].length };
       mask.fill(1, offset, offset + line.length);
-    } else if (/^(?: {4}| {0,3}\t)/.test(line)) {
+    } else if (/^(?: {4}| {0,3}\t)/.test(content)) {
       mask.fill(1, offset, offset + line.length);
     }
     offset += line.length;
