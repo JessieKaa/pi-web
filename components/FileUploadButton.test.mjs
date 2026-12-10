@@ -15,21 +15,27 @@ test("upload picker is a client-side icon button with a hidden multiple file inp
   assert.match(button, /type="file"\s+multiple\s+hidden/);
 });
 
-test("uploads use multipart files and encode the destination at the API boundary", () => {
-  assert.match(button, /const formData = new FormData\(\)/);
-  assert.match(button, /formData\.append\("files", file\)/);
-  assert.match(button, /encodeFilePathForApi\(targetDirectory\)/);
-  assert.match(button, /\?type=upload&conflict=\$\{conflict\}/);
-  assert.match(button, /method: "POST",\s+body: formData/);
-  assert.doesNotMatch(button, /Content-Type/);
-  assert.match(button, /joinFilePath\(targetDirectory, name\)/);
+test("uploads go through the shared client, which owns the multipart details", async () => {
+  // The panel and the composer must not keep two upload implementations.
+  const client = await readFile(new URL("../lib/attachment-upload.ts", import.meta.url), "utf8");
+  assert.match(button, /uploadFilesToDirectory\(files, targetDirectory, \{/);
+  assert.doesNotMatch(button, /new FormData\(\)/);
+  assert.match(client, /const formData = new FormData\(\)/);
+  assert.match(client, /formData\.append\("files", file\)/);
+  assert.match(client, /encodeFilePathForApi\(directory\)/);
+  assert.match(client, /type: "upload", conflict/);
+  const uploadPart = client.slice(client.indexOf("async function postBatch"), client.indexOf("export async function uploadFilesToDirectory"));
+  assert.doesNotMatch(uploadPart, /Content-Type/);
+  assert.match(client, /joinFilePath\(directory, name\)/);
 });
 
-test("409 requires styled confirmation before retrying overwrite and excludes nonReplaceable files", () => {
-  assert.match(button, /await post\(files, "error"\)[\s\S]*response\.status === 409/);
-  assert.match(button, /await new Promise<boolean>[\s\S]*if \(!replace\) return/);
-  assert.match(button, /new Set\(nonReplaceable\)[\s\S]*files\.filter\(\(file\) => !blocked\.has\(file\.name\)\)/);
-  assert.match(button, /replaceableFiles\.length === 0[\s\S]*post\(replaceableFiles, "overwrite"\)/);
+test("409 requires styled confirmation before retrying overwrite and excludes nonReplaceable files", async () => {
+  const client = await readFile(new URL("../lib/attachment-upload.ts", import.meta.url), "utf8");
+  assert.match(button, /confirmReplace: \(conflicts, nonReplaceable\) => new Promise<boolean>/);
+  assert.match(client, /await postBatch\(directory, files, "error"\)[\s\S]*status === 409/);
+  assert.match(client, /if \(!replace\) return \{ uploaded, reports, aborted: true \}/);
+  assert.match(client, /new Set\(nonReplaceable\)[\s\S]*filter\(\(file\) => !blocked\.has\(file\.name\)\)/);
+  assert.match(client, /postBatch\(directory, replaceable, "overwrite"\)/);
   assert.match(button, /<DialogShell\s+size="confirm"/);
   assert.match(button, /backdropDismissible=\{false\}/);
   assert.match(button, /onClose=\{\(\) => resolveConfirmation\(false\)\}/);
@@ -47,16 +53,19 @@ test("picker resets immediately and after every outcome; uploads cannot overlap"
   assert.match(button, /aria-busy=\{uploading\}/);
 });
 
-test("API errors, partial errors, skipped targets, and size limits are surfaced", () => {
-  assert.match(button, /response\.text\(\)/);
-  assert.match(button, /throw new Error\(text \|\| t\("files\.uploadFailed"\)\)/);
-  assert.match(button, /throw new Error\(result\.data\.error/);
-  assert.match(button, /result\.data\.errors/);
-  assert.match(button, /reports\.push\(`\$\{t\("files\.uploadNonReplaceable"\)/);
+test("API errors, partial errors, skipped targets, and size limits are surfaced", async () => {
+  const client = await readFile(new URL("../lib/attachment-upload.ts", import.meta.url), "utf8");
+  // The client never throws; every failure becomes a report line.
+  assert.match(client, /reports\.push\(body\.error \?\? \(text\.trim\(\) \|\| `HTTP \$\{response\.status\}`\)\)/);
+  assert.match(client, /for \(const item of body\.errors \?\? \[\]\) reports\.push/);
+  assert.match(client, /if \(body\.skipped\?\.length\) reports\.push/);
+  assert.match(button, /reports\.push\(\.\.\.result\.reports\.map/);
+  assert.match(button, /t\("files\.uploadNonReplaceable"\)/);
   assert.match(button, /onError\?\.\(message\)/);
   assert.match(button, /role="alert"/);
-  assert.match(button, /25 \* 1024 \* 1024/);
-  assert.match(button, /100 \* 1024 \* 1024/);
+  // The panel keeps its 50MB/100MB contract through the client options.
+  assert.match(button, /maxFileBytes: 50 \* 1024 \* 1024/);
+  assert.match(button, /maxTotalBytes: 100 \* 1024 \* 1024/);
 });
 
 test("AppShell wires active-file/cwd target, shared drop ref, open-first and existing refresh signal", () => {

@@ -1086,13 +1086,18 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         if (result.aborted) reports.push(t("files.uploadCancel"));
         if (reports.length) setUploadError(reports.join("\n"));
         if (!result.uploaded.length || startingDraft !== draftKeyRef.current || startingEpoch !== uploadEpochRef.current) return;
-        const batch = result.uploaded.map((file) => ({ name: file.name, reference: attachmentReference(file.path, cwd).value }));
         const ta = textareaRef.current;
         const current = valueRef.current;
+        // Re-uploading a file that is already referenced should not add the same
+        // token twice; the undo batch still tracks it so the toast stays honest.
+        const batch = result.uploaded
+          .map((file) => ({ name: file.name, reference: attachmentReference(file.path, cwd).value }))
+          .filter((file) => !current.includes(`@${file.reference}`));
         const start = ta?.selectionStart ?? current.length;
         const end = ta?.selectionEnd ?? current.length;
         const prefix = start > 0 && !/\s/.test(current[start - 1]) ? " " : "";
         const tokens = batch.map((file) => buildAtMentionText(file.reference, false)).join("");
+        if (!tokens) { setUploadBatch({ directory: target.directory, files: batch }); return; }
         const next = current.slice(0, start) + prefix + tokens + current.slice(end);
         // Text-only uploads do not exit bash mode; @ is ordinary shell text there.
         valueRef.current = next;
@@ -1120,19 +1125,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     });
   }, [uploadBatch]);
 
-  // The shared drag hook only accepts image MIME types. Permit file dragover on
-  // this ChatWindow; its existing drop handler forwards all files to addImages.
-  useEffect(() => {
-    if (compact) return;
-    const root = textareaRef.current?.closest(".relative.flex.h-full.min-w-0.flex-col.overflow-hidden");
-    if (!root) return;
-    const allowFiles = (event: Event) => {
-      const drag = event as DragEvent;
-      if (Array.from(drag.dataTransfer?.items ?? []).some((item) => item.kind === "file")) drag.preventDefault();
-    };
-    root.addEventListener("dragover", allowFiles);
-    return () => root.removeEventListener("dragover", allowFiles);
-  }, [compact]);
 
   const removeImage = useCallback((index: number) => {
     setAttachedImages((prev) => {

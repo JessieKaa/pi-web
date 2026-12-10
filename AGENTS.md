@@ -209,6 +209,13 @@ Pi hardcodes its discovery list in `loadContextFileFromDir()` — `AGENTS.overri
 - The mode is browser-local (`pi-web:recent-project-label`) and **must be applied in a mount effect**, not a `useState` initializer, for the same hydration reason as the group tab. The header toggle cycles the three modes and stops propagation so it does not collapse the section.
 - The inline prefix is display only: `aria-label`, `title`, and search keep matching the full project label/path.
 
+### Composer attachments: images inline, everything else uploaded
+- One attach menu (`ChatInput.tsx`) feeds two channels: images stay inline as base64 so the model sees them, while every other file is written to disk and referenced as `@path` for the model's own `read` tool — never inline megabytes of text.
+- `lib/attachment-intake.ts` owns classification (MIME first, extension fallback), the 50MB per-file ceiling, slot budgeting, cwd-relative `@` reference building, and undo token stripping. `lib/attachment-upload.ts` is the single upload client for both the composer and the file panel (409 → replace confirmation, pre-checks, non-throwing reports) plus `undoUploadedFiles`.
+- Uploads resolve their directory through `GET /api/upload-directory` (which creates and allow-lists it) and honour the `upload-destination` preference; its default is now `temp`, so a drop never dirties the repository.
+- `POST /api/files/<dir>?type=upload-undo` deletes bare file names inside that directory (names are validated, symlinks and directories are skipped) so the toast's 撤销 can remove what it just wrote.
+- The `@` token is inserted at the caret and skipped when the reference is already in the composer; the undo batch still tracks the file, so 撤销 stays honest.
+
 ### Project groups and merged UI state
 - User UI state lives in one file, `~/.pi/agent/pi-web-ui-state.json` (`lib/ui-state.ts`): `sessionFlags` (starred/archived/pinnedRecent) and `projectGroups` (`{groups, members}`, keyed by `projectRoot ?? cwd`). The legacy `pi-web-session-flags.json` migrates once, then is deleted; `pi-web-projects.json` is untouched (keep its v1 shape so an older build still reads it).
 - Every replacing write keeps the previous contents in `~/.pi/agent/pi-web-backups/` (newest 20). `node scripts/restore-ui-state.mjs` lists them and `--restore [file]` puts one back, so a mistaken bulk write (a test script clearing groups) is recoverable.

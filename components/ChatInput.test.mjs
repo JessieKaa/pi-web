@@ -633,3 +633,10 @@ test("uploaded references are inserted once and removed after undo", async () =>
   const tooLarge = { name: "big.txt", type: "text/plain", size: MAX_ATTACHMENT_FILE_BYTES + 1 };
   assert.deepEqual(partitionAttachments([tooLarge]).rejected.map((item) => item.name), ["big.txt"]);
 });
+
+test("uploads skip references the composer already has", async () => {
+  const source = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  // Re-uploading a replaced file must not append the same @token twice.
+  assert.match(source, /\.filter\(\(file\) => !current\.includes\(`@\$\{file\.reference\}`\)\)/);
+  assert.match(source, /if \(!tokens\) \{ setUploadBatch\(\{ directory: target\.directory, files: batch \}\); return; \}/);
+});

@@ -287,7 +287,8 @@ test("general settings own the upload destination choice", () => {
   assert.match(settings, /onUploadDestinationChange: \(value: UploadDestination\) => void/);
   assert.match(settings, /id="settings-upload-destination"/);
   assert.match(settings, /UPLOAD_DESTINATIONS\.map\(\(destination\) =>/);
-  assert.match(settings, /parseUploadDestination\(event\.target\.value\) \?\? "contextual"/);
+  // The fallback tracks the new default (uploads go to the temp folder).
+  assert.match(settings, /parseUploadDestination\(event\.target\.value\) \?\? "temp"/);
   for (const key of ["settings.uploadDestination", "settings.uploadDestinationDescription",
     "settings.uploadDestination_contextual", "settings.uploadDestination_project", "settings.uploadDestination_temp"]) {
     assert.ok(messagesEn.includes(`"${key}":`), key);
