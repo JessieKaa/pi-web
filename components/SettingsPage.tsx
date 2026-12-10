@@ -36,6 +36,7 @@ import { fetchJsonCached, tryFetchJsonCached } from "@/lib/api-cache";
 import { sidebarSessionTitle } from "@/lib/codex-sidebar-search";
 import type { ProjectPreference } from "@/lib/project-registry";
 import type { SessionInfo } from "@/lib/types";
+import { parseQueueMode, type QueueMode } from "@/lib/queue-modes";
 import { ModelsConfig } from "./ModelsConfig";
 import { ModelScopePanel } from "./ModelScopePanel";
 import type { ModelsDraftController } from "./models-config/models-config-types";
@@ -80,6 +81,13 @@ const CACHE_WARMING_LABELS: Record<CacheWarmingMode, string> = {
   streaming: "settings.cacheWarmingStreaming",
   idle: "settings.cacheWarmingIdle",
 };
+
+type QueueModes = { steeringMode: QueueMode; followUpMode: QueueMode };
+const QUEUE_MODE_OPTIONS: QueueMode[] = ["one-at-a-time", "all"];
+const QUEUE_MODE_FIELDS = [
+  { field: "steeringMode", label: "settings.steeringMode", description: "settings.steeringModeDescription" },
+  { field: "followUpMode", label: "settings.followUpMode", description: "settings.followUpModeDescription" },
+] as const;
 
 interface Props {
   cwd: string | null;
@@ -154,6 +162,11 @@ export function SettingsPage({
   const [pendingExit, setPendingExit] = useState<(() => void) | null>(null);
   const [thinkingExpanded, setThinkingExpanded] = useState(false);
   const [cacheWarmingMode, setCacheWarmingMode] = useState<CacheWarmingMode | null>(null);
+  const [queueModes, setQueueModes] = useState<QueueModes | null>(null);
+  const [queueModesSaving, setQueueModesSaving] = useState(false);
+  const [queueModesError, setQueueModesError] = useState<string | null>(null);
+  const [queueModesReload, setQueueModesReload] = useState(0);
+  const queueRequestRef = useRef(0);
   const [titlePreference, setTitlePreference] = useState<TitleGenerationPreference | null>(null);
   const [titleModels, setTitleModels] = useState<TitleGenerationModels | null>(null);
   const [titleOverride, setTitleOverride] = useState<TitleGenerationSelection | null>(null);
@@ -194,6 +207,59 @@ export function SettingsPage({
       cancelled = true;
     };
   }, [cwd]);
+
+  useEffect(() => {
+    const requestId = ++queueRequestRef.current;
+    setQueueModes(null);
+    setQueueModesSaving(false);
+    setQueueModesError(null);
+    const query = cwd ? `?cwd=${encodeURIComponent(cwd)}` : "";
+    fetch(`/api/steering-settings${query}`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        const steeringMode = parseQueueMode(data?.steeringMode);
+        const followUpMode = parseQueueMode(data?.followUpMode);
+        if (!steeringMode || !followUpMode) throw new Error("Invalid queue modes");
+        if (queueRequestRef.current === requestId) setQueueModes({ steeringMode, followUpMode });
+      })
+      .catch(() => {
+        if (queueRequestRef.current === requestId) setQueueModesError("settings.queueModesLoadFailed");
+      });
+    return () => {
+      queueRequestRef.current += 1;
+    };
+  }, [cwd, queueModesReload]);
+
+  const handleQueueModeChange = useCallback(async (field: keyof QueueModes, mode: QueueMode) => {
+    if (!queueModes || queueModesSaving || queueModes[field] === mode) return;
+    const previous = queueModes;
+    const requestId = queueRequestRef.current;
+    setQueueModes({ ...previous, [field]: mode });
+    setQueueModesSaving(true);
+    setQueueModesError(null);
+    const query = cwd ? `?cwd=${encodeURIComponent(cwd)}` : "";
+    try {
+      const response = await fetch(`/api/steering-settings${query}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [field]: mode }),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      const steeringMode = parseQueueMode(data?.steeringMode);
+      const followUpMode = parseQueueMode(data?.followUpMode);
+      if (!steeringMode || !followUpMode) throw new Error("Invalid queue modes");
+      if (queueRequestRef.current === requestId) setQueueModes({ steeringMode, followUpMode });
+    } catch {
+      if (queueRequestRef.current === requestId) {
+        setQueueModes(previous);
+        setQueueModesError("settings.queueModesSaveFailed");
+      }
+    } finally {
+      if (queueRequestRef.current === requestId) setQueueModesSaving(false);
+    }
+  }, [cwd, queueModes, queueModesSaving]);
 
   const handleCacheWarmingChange = useCallback((mode: CacheWarmingMode) => {
     setCacheWarmingMode(mode);
@@ -541,6 +607,30 @@ export function SettingsPage({
               </button>
             ))}
           </div>
+        </section>
+        <section className="settings-form-section settings-form-section-stack">
+          <div className="settings-form-label">
+            <MessageSquare size={16} aria-hidden="true" />
+            <div><strong>{t("settings.chat")}</strong><span>{t("settings.queueModesDescription")}</span></div>
+          </div>
+          {QUEUE_MODE_FIELDS.map(({ field, label, description }) => (
+            <div key={field} className="settings-password-stack">
+              <div className="settings-form-label"><div><strong>{t(label)}</strong><span>{t(description)}</span></div></div>
+              <div className="settings-segmented" role="radiogroup" aria-label={t(label)} aria-busy={queueModesSaving}>
+                {QUEUE_MODE_OPTIONS.map((mode) => (
+                  <button key={mode} type="button" role="radio" aria-checked={queueModes?.[field] === mode} data-active={queueModes?.[field] === mode} disabled={!queueModes || queueModesSaving} onClick={() => void handleQueueModeChange(field, mode)}>
+                    <span>{t(mode === "all" ? "settings.queueModeAll" : "settings.queueModeOneAtATime")}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+          {queueModesError && (
+            <div className="settings-inline-error" role="alert">
+              {t(queueModesError)}
+              <button type="button" className="settings-text-action" onClick={() => setQueueModesReload((value) => value + 1)}>{t("settings.queueModesRetry")}</button>
+            </div>
+          )}
         </section>
         <section className="settings-form-section settings-form-section-stack">
           <div className="settings-form-label">

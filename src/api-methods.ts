@@ -59,6 +59,7 @@ export const API_ROUTE_METHODS: Record<string, readonly string[]> = {
   "/api/skills": ["GET", "PATCH"],
   "/api/skills/search": ["POST"],
   "/api/skills/update": ["POST"],
+  "/api/steering-settings": ["GET", "PUT"],
   "/api/subagents": ["GET", "PUT"],
   "/api/title-generation-settings": ["GET", "PUT"],
   "/api/ui-locale": ["GET", "PUT"],

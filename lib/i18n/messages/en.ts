@@ -851,5 +851,17 @@ export const enLocale: LocalePlugin = {
     "mcp.openLogin": "Open sign-in link",
     "mcp.loadFailed": "Could not load MCP config",
     "mcp.saveFailed": "Could not save MCP config",
+
+    // Chat queue delivery modes (Pi global settings).
+    "settings.queueModesDescription": "Choose how queued messages are delivered. Changes apply to all live sessions and are saved in Pi settings.",
+    "settings.steeringMode": "Steering",
+    "settings.steeringModeDescription": "Deliver queued steering messages after the current assistant turn and its tool calls.",
+    "settings.followUpMode": "Follow-up",
+    "settings.followUpModeDescription": "Deliver queued follow-up messages after the current run finishes its pending work.",
+    "settings.queueModeOneAtATime": "One at a time",
+    "settings.queueModeAll": "All at once",
+    "settings.queueModesLoadFailed": "Could not load chat queue settings.",
+    "settings.queueModesSaveFailed": "Could not save chat queue settings. The previous selection has been restored.",
+    "settings.queueModesRetry": "Reload",
   },
 };

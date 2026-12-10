@@ -1,6 +1,7 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { createAgentSessionFromServices, createAgentSessionServices, createCodemodeExtension, createMcpExtension, createToolSearchExtension, getAgentDir, initTheme, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import type { CacheWarmingMode } from "@earendil-works/pi-coding-agent";
+import type { QueueMode } from "./queue-modes";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
 import { existsSync, realpathSync, writeFileSync } from "fs";
@@ -1925,6 +1926,37 @@ export function applyRpcCacheWarmingMode(mode: CacheWarmingMode, cwd?: string): 
     applied += 1;
   }
   if (applied === 0) SettingsManager.create(cwd ?? process.cwd(), getAgentDir()).setCacheWarmingMode(mode);
+  return applied;
+}
+
+/** Pi-wide queue delivery modes; cwd only affects project-level overrides. */
+export function getRpcQueueModes(cwd?: string): { steeringMode: QueueMode; followUpMode: QueueMode } {
+  const registry = globalThis.__piSessions;
+  for (const wrapper of registry?.values() ?? []) {
+    if (!wrapper.isAlive()) continue;
+    return {
+      steeringMode: wrapper.inner.settingsManager.getSteeringMode(),
+      followUpMode: wrapper.inner.settingsManager.getFollowUpMode(),
+    };
+  }
+  const settings = SettingsManager.create(cwd ?? process.cwd(), getAgentDir());
+  return { steeringMode: settings.getSteeringMode(), followUpMode: settings.getFollowUpMode() };
+}
+
+/** Persist the supplied modes and apply them to every live session. */
+export function applyRpcQueueModes(modes: { steeringMode?: QueueMode; followUpMode?: QueueMode }, cwd?: string): number {
+  let applied = 0;
+  for (const wrapper of getRegistry().values()) {
+    if (!wrapper.isAlive()) continue;
+    if (modes.steeringMode !== undefined) wrapper.inner.setSteeringMode(modes.steeringMode);
+    if (modes.followUpMode !== undefined) wrapper.inner.setFollowUpMode(modes.followUpMode);
+    applied += 1;
+  }
+  if (applied === 0) {
+    const settings = SettingsManager.create(cwd ?? process.cwd(), getAgentDir());
+    if (modes.steeringMode !== undefined) settings.setSteeringMode(modes.steeringMode);
+    if (modes.followUpMode !== undefined) settings.setFollowUpMode(modes.followUpMode);
+  }
   return applied;
 }
 

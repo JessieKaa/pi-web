@@ -137,6 +137,31 @@ test("cache warming is a pi setting owned by the general section", () => {
   assert.match(settings, /CACHE_WARMING_OPTIONS: CacheWarmingMode\[\] = \["off", "streaming", "idle"\]/);
 });
 
+test("general chat settings load and optimistically save both accessible queue controls", () => {
+  assert.match(settings, /fetch\(`\/api\/steering-settings\$\{query\}`\)/);
+  assert.match(settings, /QUEUE_MODE_OPTIONS: QueueMode\[\] = \["one-at-a-time", "all"\]/);
+  assert.match(settings, /field: "steeringMode"/);
+  assert.match(settings, /field: "followUpMode"/);
+  assert.match(settings, /role="radiogroup" aria-label=\{t\(label\)\}/);
+  assert.match(settings, /role="radio" aria-checked=\{queueModes\?\.\[field\] === mode\}/);
+  assert.match(settings, /disabled=\{!queueModes \|\| queueModesSaving\}/);
+  assert.match(settings, /setQueueModes\(\{ \.\.\.previous, \[field\]: mode \}\)/);
+  assert.match(settings, /body: JSON\.stringify\(\{ \[field\]: mode \}\)/);
+  assert.match(settings, /if \(!response\.ok\) throw new Error/);
+  assert.match(settings, /setQueueModes\(previous\);\s*setQueueModesError\("settings\.queueModesSaveFailed"\)/);
+  assert.match(settings, /queueRequestRef\.current === requestId/);
+  assert.match(settings, /queueModesError && \([\s\S]*?className="settings-inline-error" role="alert"/);
+});
+
+test("chat queue labels are appended in a separated block in both locales", () => {
+  const keys = ["queueModesDescription", "steeringMode", "steeringModeDescription", "followUpMode", "followUpModeDescription", "queueModeOneAtATime", "queueModeAll", "queueModesLoadFailed", "queueModesSaveFailed", "queueModesRetry"];
+  for (const messages of [messagesEn, messagesZh]) {
+    for (const key of keys) assert.ok(messages.includes(`"settings.${key}":`), `missing settings.${key}`);
+    assert.match(messages, /"mcp.saveFailed":[^\n]+\n\n    \/\/[^\n]+\n    "settings.queueModesDescription":/);
+    assert.match(messages, /"settings.queueModesRetry":[^\n]+\n  \},\n\};\s*$/);
+  }
+});
+
 test("general settings own the session title generation preference", () => {
   assert.match(settings, /fetch\("\/api\/title-generation-settings", \{ cache: "no-store" \}\)/);
   assert.match(settings, /fetch\(`\/api\/models\?cwd=\$\{encodeURIComponent\(cwd\)\}`/);
