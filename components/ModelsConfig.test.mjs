@@ -332,6 +332,38 @@ test("add-provider picker is a modal dialog that restores focus", () => {
   assert.match(picker, /aria-label=\{t\("i18n\.addProvider"\)\}/);
 });
 
+test("existing model bulk selection is separate from discovery and resets with the provider list", () => {
+  const providerDetail = source.slice(source.indexOf("function ProviderDetail"), source.indexOf("// ── ThinkingLevelMap editor"));
+  assert.match(providerDetail, /\[selectedModelIds, setSelectedModelIds\]/);
+  assert.match(providerDetail, /\[selectedExistingModelIndexes, setSelectedExistingModelIndexes\]/);
+  assert.match(providerDetail, /selectedIndexesToRemove\(selectedExistingModelIndexes, provider\.models\?\.length \?\? 0\)/);
+  assert.match(providerDetail, /setSelectedExistingModelIndexes\(\[\]\);\s*\}, \[name, provider\.models\]\)/);
+  assert.match(providerDetail, /\(provider\.models \?\? \[\]\)\.map\(\(model, index\) => \(/);
+  assert.match(providerDetail, /type="checkbox"\s+aria-label=\{t\("models\.selectExistingModel"/);
+  assert.match(providerDetail, /checked=\{selectedExistingModelIndexes\.includes\(index\)\}/);
+  assert.match(providerDetail, /checked=\{allExistingSelected\}/);
+  assert.match(providerDetail, /selectExistingRef\.current\.indeterminate/);
+  assert.match(providerDetail, /models\.existingSelectAll/);
+  assert.match(providerDetail, /models\.existingSelectedCount/);
+  assert.match(providerDetail, /disabled=\{existingSelectedCount === 0\}/);
+  assert.match(providerDetail, /onClick=\{\(\) => onDeleteModels\(existingIndexesToRemove\)\}/);
+  assert.match(providerDetail, /models\.deleteSelected/);
+});
+
+test("bulk model deletion reuses the confirmation dialog and changes only the provider draft models", () => {
+  assert.match(source, /onDeleteModels=\{\(indexes\) => setPendingDelete\(\{ type: "models", providerName: selection\.name, indexes \}\)\}/);
+  assert.match(source, /pendingDelete\.type === "models"\) removeModels\(pendingDelete\.providerName, pendingDelete\.indexes\)/);
+  const removeModels = source.slice(source.indexOf("const removeModels ="), source.indexOf("const requestDelete ="));
+  assert.match(removeModels, /setConfig\(\(prev\) =>/);
+  assert.match(removeModels, /removeModelIndexes\(provider\.models \?\? \[\], indexes\)/);
+  assert.match(removeModels, /\.\.\.prev, providers: \{ \.\.\.prev\.providers, \[providerName\]: \{ \.\.\.provider, models \}/);
+  assert.doesNotMatch(removeModels, /fetch\(|setSelection\(/);
+  assert.match(source, /models\.confirmDeleteSelected/);
+  assert.match(source, /<DialogShell\s+size="confirm"[\s\S]*?title=\{pendingDeleteTitle\}[\s\S]*?onClick=\{confirmDelete\}/);
+  assert.match(source, /models\.deleteDraftNote/);
+  assert.doesNotMatch(source, /window\.confirm/);
+});
+
 test("model detail moves deletion to a labelled danger section", () => {
   const modelDetail = source.slice(
     source.indexOf("function ModelDetail"),

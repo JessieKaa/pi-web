@@ -7,6 +7,7 @@ import { useI18n } from "@/hooks/useI18n";
 import type { ModelCatalogPreset, ModelCatalogRecommendation } from "@/lib/model-catalog";
 import type { DiscoveredModel } from "@/lib/model-discovery";
 import { formatSamplingParams, parseSamplingParamsDraft } from "@/lib/model-sampling-params";
+import { removeModelIndexes, selectedIndexesToRemove } from "@/lib/models-bulk-delete";
 import {
   hasModelCostDraftValue,
   modelCostToDraft,
@@ -205,16 +206,32 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
 
 // ── Provider detail ───────────────────────────────────────────────────────────
 
-function ProviderDetail({ name, provider, onChange, onRename, onDelete, onAddModels }: {
+function ProviderDetail({ name, provider, onChange, onRename, onDelete, onAddModels, onDeleteModels }: {
   name: string; provider: ProviderEntry;
   onChange: (p: ProviderEntry) => void; onRename: (n: string) => void; onDelete: () => void;
   onAddModels: (models: DiscoveredModel[]) => void;
+  onDeleteModels: (indexes: number[]) => void;
 }) {
   const { t } = useI18n();
   const [editingName, setEditingName] = useState(name);
   const [discoveryState, setDiscoveryState] = useState<ModelDiscoveryState>({ phase: "idle" });
   const [discoveryQuery, setDiscoveryQuery] = useState("");
   const [selectedModelIds, setSelectedModelIds] = useState<string[]>([]);
+  const [selectedExistingModelIndexes, setSelectedExistingModelIndexes] = useState<number[]>([]);
+  const selectExistingRef = useRef<HTMLInputElement>(null);
+  const existingIndexesToRemove = selectedIndexesToRemove(selectedExistingModelIndexes, provider.models?.length ?? 0);
+  const existingSelectedCount = existingIndexesToRemove.length;
+  const allExistingSelected = existingSelectedCount > 0 && existingSelectedCount === provider.models?.length;
+
+  // Provider switches and list mutations (including deletion/discard) invalidate indexes.
+  useEffect(() => {
+    setSelectedExistingModelIndexes([]);
+  }, [name, provider.models]);
+
+  useEffect(() => {
+    if (selectExistingRef.current) selectExistingRef.current.indeterminate = existingSelectedCount > 0 && !allExistingSelected;
+  }, [existingSelectedCount, allExistingSelected]);
+
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const discoveryRequestIdRef = useRef(0);
   const selectShownRef = useRef<HTMLInputElement>(null);
@@ -473,6 +490,54 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete, onAddMod
           </>
         )}
       </div>
+
+      <section aria-label={t("models.existingModels")} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <SectionTitle>{t("models.existingModels")}</SectionTitle>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "var(--text-meta)", color: "var(--text-muted)" }}>
+            <input
+              ref={selectExistingRef}
+              type="checkbox"
+              checked={allExistingSelected}
+              disabled={!provider.models?.length}
+              onChange={() => setSelectedExistingModelIndexes(allExistingSelected ? [] : (provider.models ?? []).map((_, index) => index))}
+              style={{ accentColor: "var(--accent)" }}
+            />
+            {t("models.existingSelectAll")}
+          </label>
+          <span aria-live="polite" style={{ fontSize: "var(--text-meta)", color: "var(--text-dim)" }}>
+            {t("models.existingSelectedCount", { count: existingSelectedCount })}
+          </span>
+          <button
+            type="button"
+            className="models-settings-danger-button"
+            disabled={existingSelectedCount === 0}
+            onClick={() => onDeleteModels(existingIndexesToRemove)}
+            style={{ marginLeft: "auto", opacity: existingSelectedCount ? 1 : 0.5, cursor: existingSelectedCount ? "pointer" : "not-allowed" }}
+          >
+            {t("models.deleteSelected")}
+          </button>
+        </div>
+        <div style={{ maxHeight: 220, overflowY: "auto", border: "1px solid var(--border)", borderRadius: 6 }}>
+          {(provider.models ?? []).map((model, index) => (
+            <label key={index} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 9px", cursor: "pointer", fontSize: "var(--text-meta)", color: "var(--text-muted)" }}>
+              <input
+                type="checkbox"
+                aria-label={t("models.selectExistingModel", { name: model.name || model.id || t("i18n.newModel") })}
+                checked={selectedExistingModelIndexes.includes(index)}
+                onChange={() => setSelectedExistingModelIndexes((current) => current.includes(index)
+                  ? current.filter((entry) => entry !== index)
+                  : [...current, index])}
+                style={{ accentColor: "var(--accent)", flexShrink: 0 }}
+              />
+              <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                {model.name || model.id || t("i18n.newModel")}
+                {model.name && <code style={{ display: "block", color: "var(--text-dim)" }}>{model.id}</code>}
+              </span>
+            </label>
+          ))}
+        </div>
+      </section>
 
       <div className="models-settings-danger-zone">
         <span className="models-settings-danger-zone-label">{t("models.dangerZone")}</span>
@@ -1859,7 +1924,7 @@ export function ModelsConfig({ onControllerChange }: ModelsConfigProps) {
   const [query, setQuery] = useState("");
   const [expandedProviders, setExpandedProviders] = useState<ReadonlySet<string>>(new Set());
   const [mobileView, setMobileView] = useState<"list" | "detail">("list");
-  const [pendingDelete, setPendingDelete] = useState<Selection | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<Selection | { type: "models"; providerName: string; indexes: number[] } | null>(null);
   const configRef = useRef(config);
   configRef.current = config;
 
@@ -2082,6 +2147,15 @@ export function ModelsConfig({ onControllerChange }: ModelsConfigProps) {
     if (isMobile) setMobileView("detail");
   }, [addCustomProvider, isMobile]);
 
+  const removeModels = useCallback((providerName: string, indexes: number[]) => {
+    setConfig((prev) => {
+      const provider = prev.providers?.[providerName];
+      if (!provider) return prev;
+      const models = removeModelIndexes(provider.models ?? [], indexes);
+      return { ...prev, providers: { ...prev.providers, [providerName]: { ...provider, models } } };
+    });
+  }, []);
+
   const requestDelete = useCallback((sel: Selection) => {
     setPendingDelete(sel);
   }, []);
@@ -2090,8 +2164,9 @@ export function ModelsConfig({ onControllerChange }: ModelsConfigProps) {
     if (!pendingDelete) return;
     if (pendingDelete.type === "provider") deleteProvider(pendingDelete.name);
     else if (pendingDelete.type === "model") removeModel(pendingDelete.providerName, pendingDelete.index);
+    else if (pendingDelete.type === "models") removeModels(pendingDelete.providerName, pendingDelete.indexes);
     setPendingDelete(null);
-  }, [pendingDelete, deleteProvider, removeModel]);
+  }, [pendingDelete, deleteProvider, removeModel, removeModels]);
 
   // Draft protection: any unsaved custom edit blocks leaving Models, closing
   // Settings, and page reload until explicitly discarded.
@@ -2196,6 +2271,7 @@ export function ModelsConfig({ onControllerChange }: ModelsConfigProps) {
           onRename={(n) => renameProvider(selection.name, n)}
           onDelete={() => requestDelete({ type: "provider", name: selection.name })}
           onAddModels={(models) => addDiscoveredModels(selection.name, models)}
+          onDeleteModels={(indexes) => setPendingDelete({ type: "models", providerName: selection.name, indexes })}
         />
       );
     }
@@ -2218,6 +2294,9 @@ export function ModelsConfig({ onControllerChange }: ModelsConfigProps) {
   const selectionLabel = modelsSelectionLabel(selection, config, oauthProviders, apiKeyProviders);
   const pendingDeleteTitle = (() => {
     if (!pendingDelete) return "";
+    if (pendingDelete.type === "models") {
+      return t("models.confirmDeleteSelected", { count: pendingDelete.indexes.length, name: pendingDelete.providerName });
+    }
     const name = modelsSelectionLabel(pendingDelete, config, oauthProviders, apiKeyProviders).title;
     return pendingDelete.type === "provider"
       ? t("models.confirmDeleteProvider", { name })

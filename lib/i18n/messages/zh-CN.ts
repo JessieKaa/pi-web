@@ -876,5 +876,14 @@ export const zhCNLocale: LocalePlugin = {
     "plantuml.error": "图表渲染失败",
     "plantuml.retry": "重试",
     "plantuml.diagram": "PlantUML 图表",
+
+    // 批量删除模型和归档项目会话。
+    "models.existingModels": "现有模型",
+    "models.existingSelectAll": "全选",
+    "models.existingSelectedCount": "已选择 {count} 个",
+    "models.selectExistingModel": "选择 {name}",
+    "models.deleteSelected": "删除所选模型",
+    "models.confirmDeleteSelected": "删除 {name} 中选中的 {count} 个模型？",
+    "sidebar.archiveAllSessions": "归档所有会话",
   },
 };

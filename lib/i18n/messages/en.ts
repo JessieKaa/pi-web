@@ -876,5 +876,14 @@ export const enLocale: LocalePlugin = {
     "plantuml.error": "Diagram failed to render",
     "plantuml.retry": "Retry",
     "plantuml.diagram": "PlantUML diagram",
+
+    // Bulk model deletion and project session archiving.
+    "models.existingModels": "Existing models",
+    "models.existingSelectAll": "Select all",
+    "models.existingSelectedCount": "{count} selected",
+    "models.selectExistingModel": "Select {name}",
+    "models.deleteSelected": "Delete selected",
+    "models.confirmDeleteSelected": "Delete {count} selected models from {name}?",
+    "sidebar.archiveAllSessions": "Archive all sessions",
   },
 };
