@@ -1,5 +1,11 @@
 # Pi 1.0 Undici publication blocker (npm 10.9.4)
 
+> **Status with Pi 1.9.0 (current pin).** The SDK no longer publishes an
+> `npm-shrinkwrap.json` and declares `undici` `8.12.4` exactly, so the shrinkwrap
+> re-inflation recorded below no longer applies. The release gate in
+> `scripts/assert-installed-undici.mjs` must still be re-run against the 1.9.0 pins
+> before publishing; everything below describes the 1.0.0 experiments.
+
 **Release remains blocked until the installed-package gate passes.** Source-install safety and published-install safety have separate verification surfaces.
 
 Pi SDK 1.0.0 ships an npm shrinkwrap pinning Undici 8.10.2. The reviewed source lock removes the SDK entry's `hasShrinkwrap` flag and resolves Undici 8.12.3 under a root override. Staging currently copies production dependency declarations and drops both that lock and the root override. A consumer therefore resolves the original SDK shrinkwrap again.
