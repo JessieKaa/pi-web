@@ -10,6 +10,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage as PiAgentMessage, AgentLoopTurnUpdate, PrepareNextTurnContext } from "@earendil-works/pi-agent-core";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
+import type { QueueMode } from "./queue-modes";
 
 export interface ContextUsage {
   percent: number | null;
@@ -155,6 +156,8 @@ export interface AgentSessionLike {
   readonly settingsManager: SettingsManager;
   /** Pi 0.86 cache warming: persists the mode and re-arms the running warmer. */
   setCacheWarmingMode: (mode: CacheWarmingMode) => void;
+  setSteeringMode: (mode: QueueMode) => void;
+  setFollowUpMode: (mode: QueueMode) => void;
   readonly agent: {
     state?: {
       systemPrompt?: string;

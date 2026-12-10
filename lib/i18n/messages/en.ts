@@ -857,5 +857,16 @@ export const enLocale: LocalePlugin = {
     "models.samplingParamsHelp": "Flat request parameters, e.g. {\"service_tier\":\"priority\"}. Leave blank to remove. Apply to the draft, then Save to persist.",
     "models.samplingParamsInvalid": "Enter a JSON object with non-empty keys and only string, finite number, or boolean values.",
     "models.samplingParamsApply": "Apply sampling parameters",
+    // Chat queue delivery modes (Pi global settings).
+    "settings.queueModesDescription": "Choose how queued messages are delivered. Changes apply to all live sessions and are saved in Pi settings.",
+    "settings.steeringMode": "Steering",
+    "settings.steeringModeDescription": "Deliver queued steering messages after the current assistant turn and its tool calls.",
+    "settings.followUpMode": "Follow-up",
+    "settings.followUpModeDescription": "Deliver queued follow-up messages after the current run finishes its pending work.",
+    "settings.queueModeOneAtATime": "One at a time",
+    "settings.queueModeAll": "All at once",
+    "settings.queueModesLoadFailed": "Could not load chat queue settings.",
+    "settings.queueModesSaveFailed": "Could not save chat queue settings. The previous selection has been restored.",
+    "settings.queueModesRetry": "Reload",
   },
 };

@@ -857,5 +857,16 @@ export const zhCNLocale: LocalePlugin = {
     "models.samplingParamsHelp": "扁平的请求参数，例如 {\"service_tier\":\"priority\"}。留空可移除。先应用到草稿，再点击保存以写入配置。",
     "models.samplingParamsInvalid": "请输入 JSON 对象，键不能为空，值只能是字符串、有限数字或布尔值。",
     "models.samplingParamsApply": "应用采样参数",
+    // 聊天队列投递模式（Pi 全局设置）。
+    "settings.queueModesDescription": "选择队列消息的投递方式。更改会应用于所有运行中的会话，并保存到 Pi 设置。",
+    "settings.steeringMode": "引导消息",
+    "settings.steeringModeDescription": "在当前助手轮次及其工具调用结束后投递排队的引导消息。",
+    "settings.followUpMode": "后续消息",
+    "settings.followUpModeDescription": "在当前运行完成待处理工作后投递排队的后续消息。",
+    "settings.queueModeOneAtATime": "逐条投递",
+    "settings.queueModeAll": "一次全部投递",
+    "settings.queueModesLoadFailed": "无法加载聊天队列设置。",
+    "settings.queueModesSaveFailed": "无法保存聊天队列设置，已恢复之前的选择。",
+    "settings.queueModesRetry": "重新加载",
   },
 };

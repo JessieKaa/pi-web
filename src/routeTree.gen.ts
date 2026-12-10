@@ -25,6 +25,7 @@ import { Route as ApiProjectsRouteImport } from './routes/api/projects'
 import { Route as ApiRemoteAccessRouteImport } from './routes/api/remote-access'
 import { Route as ApiSessionsRouteImport } from './routes/api/sessions'
 import { Route as ApiSkillsRouteImport } from './routes/api/skills'
+import { Route as ApiSteeringSettingsRouteImport } from './routes/api/steering-settings'
 import { Route as ApiSubagentsRouteImport } from './routes/api/subagents'
 import { Route as ApiTitleGenerationSettingsRouteImport } from './routes/api/title-generation-settings'
 import { Route as ApiUiLocaleRouteImport } from './routes/api/ui-locale'
@@ -142,6 +143,11 @@ const ApiSessionsRoute = ApiSessionsRouteImport.update({
 const ApiSkillsRoute = ApiSkillsRouteImport.update({
   id: '/api/skills',
   path: '/api/skills',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSteeringSettingsRoute = ApiSteeringSettingsRouteImport.update({
+  id: '/api/steering-settings',
+  path: '/api/steering-settings',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSubagentsRoute = ApiSubagentsRouteImport.update({
@@ -356,6 +362,7 @@ export interface FileRoutesByFullPath {
   '/api/remote-access': typeof ApiRemoteAccessRoute
   '/api/sessions': typeof ApiSessionsRouteWithChildren
   '/api/skills': typeof ApiSkillsRouteWithChildren
+  '/api/steering-settings': typeof ApiSteeringSettingsRoute
   '/api/subagents': typeof ApiSubagentsRoute
   '/api/title-generation-settings': typeof ApiTitleGenerationSettingsRoute
   '/api/ui-locale': typeof ApiUiLocaleRoute
@@ -412,6 +419,7 @@ export interface FileRoutesByTo {
   '/api/remote-access': typeof ApiRemoteAccessRoute
   '/api/sessions': typeof ApiSessionsRouteWithChildren
   '/api/skills': typeof ApiSkillsRouteWithChildren
+  '/api/steering-settings': typeof ApiSteeringSettingsRoute
   '/api/subagents': typeof ApiSubagentsRoute
   '/api/title-generation-settings': typeof ApiTitleGenerationSettingsRoute
   '/api/ui-locale': typeof ApiUiLocaleRoute
@@ -469,6 +477,7 @@ export interface FileRoutesById {
   '/api/remote-access': typeof ApiRemoteAccessRoute
   '/api/sessions': typeof ApiSessionsRouteWithChildren
   '/api/skills': typeof ApiSkillsRouteWithChildren
+  '/api/steering-settings': typeof ApiSteeringSettingsRoute
   '/api/subagents': typeof ApiSubagentsRoute
   '/api/title-generation-settings': typeof ApiTitleGenerationSettingsRoute
   '/api/ui-locale': typeof ApiUiLocaleRoute
@@ -527,6 +536,7 @@ export interface FileRouteTypes {
     | '/api/remote-access'
     | '/api/sessions'
     | '/api/skills'
+    | '/api/steering-settings'
     | '/api/subagents'
     | '/api/title-generation-settings'
     | '/api/ui-locale'
@@ -583,6 +593,7 @@ export interface FileRouteTypes {
     | '/api/remote-access'
     | '/api/sessions'
     | '/api/skills'
+    | '/api/steering-settings'
     | '/api/subagents'
     | '/api/title-generation-settings'
     | '/api/ui-locale'
@@ -639,6 +650,7 @@ export interface FileRouteTypes {
     | '/api/remote-access'
     | '/api/sessions'
     | '/api/skills'
+    | '/api/steering-settings'
     | '/api/subagents'
     | '/api/title-generation-settings'
     | '/api/ui-locale'
@@ -696,6 +708,7 @@ export interface RootRouteChildren {
   ApiRemoteAccessRoute: typeof ApiRemoteAccessRoute
   ApiSessionsRoute: typeof ApiSessionsRouteWithChildren
   ApiSkillsRoute: typeof ApiSkillsRouteWithChildren
+  ApiSteeringSettingsRoute: typeof ApiSteeringSettingsRoute
   ApiSubagentsRoute: typeof ApiSubagentsRoute
   ApiTitleGenerationSettingsRoute: typeof ApiTitleGenerationSettingsRoute
   ApiUiLocaleRoute: typeof ApiUiLocaleRoute
@@ -829,6 +842,13 @@ declare module '@tanstack/react-router' {
       path: '/api/skills'
       fullPath: '/api/skills'
       preLoaderRoute: typeof ApiSkillsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/steering-settings': {
+      id: '/api/steering-settings'
+      path: '/api/steering-settings'
+      fullPath: '/api/steering-settings'
+      preLoaderRoute: typeof ApiSteeringSettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/subagents': {
@@ -1227,6 +1247,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiRemoteAccessRoute: ApiRemoteAccessRoute,
   ApiSessionsRoute: ApiSessionsRouteWithChildren,
   ApiSkillsRoute: ApiSkillsRouteWithChildren,
+  ApiSteeringSettingsRoute: ApiSteeringSettingsRoute,
   ApiSubagentsRoute: ApiSubagentsRoute,
   ApiTitleGenerationSettingsRoute: ApiTitleGenerationSettingsRoute,
   ApiUiLocaleRoute: ApiUiLocaleRoute,
