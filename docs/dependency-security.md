@@ -13,7 +13,7 @@ updates the HTTP, rendering, parsing, and TanStack runtime dependencies:
 | `seroval` / `seroval-plugins` | 1.7.6 |
 | `undici` | 8.12.4, including SDK resolution |
 | `@xmldom/xmldom` | 0.8.15 |
-| `dompurify` | 3.4.17 |
+| `dompurify` | 3.5.1 (override; mermaid still declares ^3.4.17) |
 | `vite` | 8.3.5 |
 | `js-yaml` | 5.5.0; nested 4.x copies use 4.3.2 |
 | `typebox` | 1.3.27, the SDK's exact tool-schema version |
@@ -112,15 +112,15 @@ Run the complete test suite with an isolated `PI_CODING_AGENT_DIR` and with the
 inherited `PI_WEB_IDLE_TIMEOUT_MS` unset. Production builds remain a separate
 release gate; follow the repository's external-output and build restrictions.
 
-At verification of the Pi 1.9.0 batch, the full audit reports 15 affected packages:
-1 high, 7 moderate, 7 low. The production-only view reports 2 low entries
+At verification of the Pi 1.9.0 batch, the full audit reports 14 affected packages:
+0 high, 7 moderate, 7 low. The production-only view reports 2 low entries
 (`minimatch` under the SDK, plus its SDK parent).
 
-The single high finding is `dompurify` 3.4.17, reached only through the
-`mermaid` devDependency whose code is bundled into diagram rendering:
-GHSA safe-for-templates bypass. It is not part of the SDK batch and needs its own
-reviewed renderer update (`mermaid` or a targeted `dompurify` override at 3.5.1).
-The remaining moderates are the `@typescript-eslint` chain and `minimatch` copies.
+The former high finding was `dompurify` 3.4.17 (SAFE_FOR_TEMPLATES bypass), reached
+only through the `mermaid` devDependency whose code is bundled into diagram
+rendering. A reviewed override pins `dompurify` 3.5.1, which satisfies mermaid's
+`^3.4.17` range, so `mermaid` itself stays at 11.16.1. The remaining moderates are
+the `@typescript-eslint` chain and `minimatch` copies.
 Dependencies listed as dev-only can still contribute code to browser or document
 preview bundles. Use a fresh audit plus reachability review when prioritizing
 subsequent work.
