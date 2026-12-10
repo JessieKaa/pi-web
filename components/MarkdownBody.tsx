@@ -6,6 +6,8 @@ import { resolveLocalFileHref } from "@/lib/file-links";
 import { loopbackProxyHref } from "@/lib/local-proxy";
 import { encodeFilePathForApi } from "@/lib/file-paths";
 import { isPlantumlLang } from "@/lib/plantuml";
+import { splitSessionReferenceSegments } from "@/lib/session-reference-block";
+import { SessionReferenceBlock } from "./SessionReferenceBlock";
 import { markdownRehypePlugins, markdownRemarkPlugins, normalizeDisplayMath } from "@/lib/markdown";
 
 const MermaidBlock = lazy(() => import("./MermaidBlock").then((module) => ({ default: module.MermaidBlock })));
@@ -28,7 +30,9 @@ function fileApiHref(filePath: string, sessionId?: string): string {
 }
 
 export function MarkdownBody({ children, className, isStreaming, cwd, sessionId, onOpenFile }: MarkdownBodyProps) {
-  const normalizedMarkdown = useMemo(() => normalizeDisplayMath(children), [children]);
+  const segments = useMemo(() => splitSessionReferenceSegments(children).map((segment) => (
+    segment.kind === "text" ? { ...segment, text: normalizeDisplayMath(segment.text) } : segment
+  )), [children]);
   // Stable renderer identities keep stateful blocks mounted across message hover updates.
   const components = useMemo<Components>(() => ({
     code({ className, children, ...props }) {
@@ -123,13 +127,18 @@ export function MarkdownBody({ children, className, isStreaming, cwd, sessionId,
 
   return (
     <div className={["markdown-body", className].filter(Boolean).join(" ")}>
-      <ReactMarkdown
-        remarkPlugins={markdownRemarkPlugins}
-        rehypePlugins={markdownRehypePlugins}
-        components={components}
-      >
-        {normalizedMarkdown}
-      </ReactMarkdown>
+      {segments.map((segment, index) => segment.kind === "reference" ? (
+        <SessionReferenceBlock key={index} reference={segment} />
+      ) : (
+        <ReactMarkdown
+          key={index}
+          remarkPlugins={markdownRemarkPlugins}
+          rehypePlugins={markdownRehypePlugins}
+          components={components}
+        >
+          {segment.text}
+        </ReactMarkdown>
+      ))}
     </div>
   );
 }

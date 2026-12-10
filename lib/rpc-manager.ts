@@ -4,7 +4,7 @@ import type { CacheWarmingMode } from "@earendil-works/pi-coding-agent";
 import { queueModesFromGlobal, type QueueMode } from "./queue-modes";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
-import { existsSync, realpathSync, writeFileSync } from "fs";
+import { existsSync, realpathSync, statSync, writeFileSync } from "fs";
 import { resolve } from "path";
 import { validateAgentImages } from "./image-attachments";
 import { invalidateModelsCache } from "./models-cache";
@@ -16,7 +16,8 @@ import {
   createProjectCommandBashOperations,
   preferUserBashExtension,
 } from "./project-command-env";
-import { cacheSessionPath, invalidateSessionListCache, resolveSessionPath } from "./session-reader";
+import { buildSessionTranscript, cacheSessionPath, getSessionEntries, invalidateSessionListCache, readSessionHeader, resolveSessionPath } from "./session-reader";
+import { expandSessionReferences, SESSION_REFERENCE_TOKEN_RE, sessionReferenceTranscript } from "./session-reference";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
 import { persistExplicitStartupPreferences } from "./startup-preferences";
 import type { SlashCommandInfo } from "@earendil-works/pi-coding-agent";
@@ -53,6 +54,28 @@ import { isSessionLeaseActive, leaseExpiresAt } from "./session-liveness";
 export interface AgentEvent {
   type: string;
   [key: string]: unknown;
+}
+
+async function expandReferencedMessage(message: string): Promise<string> {
+  if (!new RegExp(SESSION_REFERENCE_TOKEN_RE).test(message)) return message;
+  return expandSessionReferences(message, async (id, maxChars) => {
+    try {
+      const file = await resolveSessionPath(id);
+      if (!file) return null;
+      const header = readSessionHeader(file);
+      if (!header || header.id.toLowerCase() !== id) return null;
+      const entries = getSessionEntries(file);
+      const leafId = (header as typeof header & { leafId?: string }).leafId ?? entries.at(-1)?.id;
+      const transcript = buildSessionTranscript(entries, leafId);
+      const fitTranscript = (budget: number) => sessionReferenceTranscript(transcript.messages, budget);
+      return {
+        ...fitTranscript(maxChars), fitTranscript,
+        path: file, cwd: header.cwd, modified: statSync(file).mtime.toISOString(),
+      };
+    } catch {
+      return null;
+    }
+  });
 }
 
 type EventListener = (event: AgentEvent) => void;
@@ -671,6 +694,7 @@ export class AgentSessionWrapper {
           if (this.inner.isBashRunning) {
             throw new Error("Cannot send a prompt while a shell command is running");
           }
+          const message = await expandReferencedMessage(command.message as string);
           const promptImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
           const streamingBehavior = command.streamingBehavior as "steer" | "followUp" | undefined;
           let preflightAccepted = false;
@@ -703,7 +727,7 @@ export class AgentSessionWrapper {
           notifyRunningChange();
           let prompt: Promise<void>;
           try {
-            prompt = this.inner.prompt(command.message as string, {
+            prompt = this.inner.prompt(message, {
               ...(promptImages?.length ? { images: promptImages } : {}),
               ...(streamingBehavior ? { streamingBehavior } : {}),
               source: "rpc",
@@ -949,13 +973,13 @@ export class AgentSessionWrapper {
 
       case "steer": {
         const steerImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
-        await this.inner.steer(command.message as string, steerImages?.length ? steerImages : undefined);
+        await this.inner.steer(await expandReferencedMessage(command.message as string), steerImages?.length ? steerImages : undefined);
         return null;
       }
 
       case "follow_up": {
         const followImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
-        await this.inner.followUp(command.message as string, followImages?.length ? followImages : undefined);
+        await this.inner.followUp(await expandReferencedMessage(command.message as string), followImages?.length ? followImages : undefined);
         return null;
       }
 

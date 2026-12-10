@@ -876,5 +876,17 @@ export const zhCNLocale: LocalePlugin = {
     "plantuml.error": "图表渲染失败",
     "plantuml.retry": "重试",
     "plantuml.diagram": "PlantUML 图表",
+
+    // 引用之前的会话。
+    "sessionReference.sessions": "# 会话",
+    "sessionReference.loading": "正在加载会话…",
+    "sessionReference.loadError": "无法加载会话。",
+    "sessionReference.noMatches": "没有匹配的会话",
+    "sessionReference.limit": "每条消息最多引用 8 个会话",
+    "sessionReference.remove": "移除引用：{title}",
+    "sessionReference.messages": "{count} 条消息",
+    "sessionReference.omitted": "已省略 {count} 条",
+    "sessionReference.shellUnsupported": "运行 Shell 命令前请先移除会话引用。",
+    "sessionReference.commandUnsupported": "发送斜杠命令前请先移除会话引用。",
   },
 };
