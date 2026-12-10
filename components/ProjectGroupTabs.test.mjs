@@ -14,11 +14,11 @@ const render = (overrides = {}) => renderToStaticMarkup(React.createElement(I18n
 
 test("All is first and selected only for null active id", () => {
   const all = render();
-  assert.match(all, /role="tab" aria-selected="true"[^>]*><span>All<\/span>/);
-  assert.ok(all.indexOf("<span>All</span>") < all.indexOf("<span>Group</span>"));
+  assert.match(all, /role="tab" aria-selected="true"[^>]*><span class="codex-group-tab-label">All<\/span>/);
+  assert.ok(all.indexOf('>All</span>') < all.indexOf('>Group</span>'));
   const group = render({ activeGroupId: "g" });
-  assert.match(group, /role="tab" aria-selected="false"[^>]*><span>All<\/span>/);
-  assert.match(group, /role="tab" aria-selected="true"[^>]*><span>Group<\/span>/);
+  assert.match(group, /role="tab" aria-selected="false"[^>]*><span class="codex-group-tab-label">All<\/span>/);
+  assert.match(group, /role="tab" aria-selected="true"[^>]*><span class="codex-group-tab-label">Group<\/span>/);
 });
 test("counts include zero and status dots have accessible labels", () => {
   const html = render({ runningGroupIds: new Set(["g"]), unreadGroupIds: new Set(["g"]) });
@@ -48,4 +48,37 @@ test("the inline name editor respects the shared limit and the menu takes focus"
   assert.match(source, /maxLength=\{MAX_GROUP_NAME_LENGTH\}/);
   assert.match(source, /requestAnimationFrame\(\(\) => \{\s*menuRef\.current\?\.querySelector/);
   assert.match(source, /\["ArrowDown", "ArrowUp", "Home", "End"\]/);
+});
+
+test("the active tab is scrolled back into view and the add control stays reachable", async () => {
+  const source = await readFile(new URL("./ProjectGroupTabs.tsx", import.meta.url), "utf8");
+  // Creating a group focused the rename input at the far end and the strip
+  // stayed scrolled past 全部, hiding the first tab.
+  assert.match(source, /bar\.scrollLeft = 0;/);
+  assert.match(source, /bar\.scrollLeft = Math\.max\(0, left - 8\)/);
+  // ＋ lives outside the scrolling list, so it never scrolls out of reach.
+  const row = source.slice(source.indexOf('className="codex-group-tabs-row"'), source.indexOf("{menu && selectedMenuGroup"));
+  const list = row.slice(row.indexOf('className="codex-group-tabs"'), row.indexOf("</div>"));
+  assert.doesNotMatch(list, /codex-group-tab-add/);
+  assert.match(row, /codex-group-tab-add/);
+});
+
+test("the tab bar uses flat tabs, an ellipsized label, and a touch fallback for the menu", async () => {
+  const css = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  const bar = css.slice(css.indexOf(".codex-group-tabs-row"), css.indexOf(".codex-group-error"));
+  // The old edge mask clipped the first tab's glyphs.
+  assert.doesNotMatch(bar, /mask-image/);
+  assert.match(bar, /\.codex-group-tab-label \{[^}]*text-overflow: ellipsis/);
+  assert.match(bar, /@media \(hover: none\) \{ \.codex-group-tab-menu \{ opacity: 1; \} \}/);
+});
+
+test("overflowing groups are scrollable and say so without hiding the strip", async () => {
+  const source = await readFile(new URL("./ProjectGroupTabs.tsx", import.meta.url), "utf8");
+  assert.match(source, /className="codex-group-tabs-scroll" data-direction="right"/);
+  assert.match(source, /data-fade=\{scrollState\.right \? "right"/);
+  assert.match(source, /bar\.scrollBy\(\{ left: direction/);
+  // Arrows live outside the strip: inside, they stole width from the chips.
+  const wrap = source.slice(source.indexOf('className="codex-group-tabs-wrap"'), source.indexOf("{editing === \"\" ?"));
+  const strip = wrap.slice(wrap.indexOf('className="codex-group-tabs"'), wrap.indexOf("})}"));
+  assert.doesNotMatch(strip, /codex-group-tabs-scroll/);
 });

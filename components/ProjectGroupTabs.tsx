@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
 import { DialogShell } from "./DialogShell";
@@ -36,6 +37,10 @@ export function ProjectGroupTabs({ groups, counts, activeGroupId, runningGroupId
   const menuRef = useRef<HTMLDivElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const tabRefs = useRef(new Map<string | null, HTMLDivElement>());
+  const barRef = useRef<HTMLDivElement>(null);
+  // Chip widths depend on the group names, so the strip can overflow in a 260px
+  // rail. Arrows appear only then: a fade/sliver cue hid the very chip it hinted at.
+  const [scrollState, setScrollState] = useState({ left: false, right: false });
   const ids = [null, ...groups.map((group) => group.id)];
   const focused = ids.includes(focusId) ? focusId : null;
 
@@ -83,9 +88,52 @@ export function ProjectGroupTabs({ groups, counts, activeGroupId, runningGroupId
         if (event.key === "Escape") { event.preventDefault(); setEditing(null); }
       }} />
   );
+  // The bar must never sit scrolled away from 全部: creating a group focuses the
+  // rename input at the far end, and nothing scrolled back afterwards.
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    const measure = () => setScrollState({
+      left: bar.scrollLeft > 1,
+      right: bar.scrollWidth - bar.scrollLeft - bar.clientWidth > 1,
+    });
+    measure();
+    bar.addEventListener("scroll", measure, { passive: true });
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    return () => { bar.removeEventListener("scroll", measure); observer.disconnect(); };
+  }, [groups, editing]);
+
+  const scrollTabs = (direction: -1 | 1) => {
+    const bar = barRef.current;
+    if (!bar) return;
+    bar.scrollBy({ left: direction * Math.max(80, bar.clientWidth - 40), behavior: "smooth" });
+  };
+
+  useEffect(() => {
+    const bar = barRef.current;
+    const active = tabRefs.current.get(activeGroupId);
+    if (!bar) return;
+    if (!active || activeGroupId === null) {
+      bar.scrollLeft = 0;
+      return;
+    }
+    const left = active.offsetLeft;
+    if (left < bar.scrollLeft || left + active.offsetWidth > bar.scrollLeft + bar.clientWidth) {
+      bar.scrollLeft = Math.max(0, left - 8);
+    }
+  }, [activeGroupId, groups, editing]);
+
   const selectedMenuGroup = groups.find((group) => group.id === menu?.id);
   return <>
-    <div className="codex-group-tabs" role="tablist" aria-label={t("sidebar.groupMenu")}>
+    <div className="codex-group-tabs-row">
+    {scrollState.left && (
+      <button type="button" className="codex-group-tabs-scroll" data-direction="left" aria-label={t("sidebar.groupScrollLeft")} onClick={() => scrollTabs(-1)}>
+        <ChevronLeft size={13} aria-hidden="true" />
+      </button>
+    )}
+    <div className="codex-group-tabs-wrap" data-fade={scrollState.right ? "right" : scrollState.left ? "left" : "none"}>
+    <div className="codex-group-tabs" ref={barRef} role="tablist" aria-label={t("sidebar.groupMenu")}>
       {[{ id: null, name: t("sidebar.groupAll") }, ...groups].map((group, index) => {
         const id = group.id;
         const active = activeGroupId === id;
@@ -106,7 +154,7 @@ export function ProjectGroupTabs({ groups, counts, activeGroupId, runningGroupId
             else return;
             event.preventDefault(); setFocusId(ids[next]); tabRefs.current.get(ids[next])?.focus();
           }}>
-          {id !== null && editing === id ? input(t("sidebar.groupRename")) : <span>{group.name}</span>}
+          {id !== null && editing === id ? input(t("sidebar.groupRename")) : <span className="codex-group-tab-label">{group.name}</span>}
           <span className="codex-group-tab-count">{counts[id ?? "all"] ?? 0}</span>
           {id !== null && runningGroupIds?.has(id) && <span className="codex-group-tab-dot" data-kind="running" title={t("sidebar.groupRunning")} aria-label={t("sidebar.groupRunning")} role="img" />}
           {id !== null && unreadGroupIds?.has(id) && <span className="codex-group-tab-dot" data-kind="unread" title={t("sidebar.groupUnread")} aria-label={t("sidebar.groupUnread")} role="img" />}
@@ -114,7 +162,14 @@ export function ProjectGroupTabs({ groups, counts, activeGroupId, runningGroupId
             onClick={(event) => { event.stopPropagation(); const button = event.currentTarget; const rect = button.parentElement!.getBoundingClientRect(); menuButtonRef.current = button; setMenu((current) => current?.id === id ? null : { id, left: Math.max(0, Math.min(rect.left, window.innerWidth - 180)), top: rect.bottom }); }}>⋯</button>}
         </div>;
       })}
-      {editing === "" ? input(t("sidebar.groupNew")) : <button type="button" className="codex-group-tab-add" aria-label={t("sidebar.groupNew")} title={groups.length >= maxGroups ? t("sidebar.groupLimit") : t("sidebar.groupNew")} disabled={busy || groups.length >= maxGroups} onClick={() => { setValue(""); setEditing(""); }}>＋</button>}
+    </div>
+    </div>
+      {scrollState.right && (
+        <button type="button" className="codex-group-tabs-scroll" data-direction="right" aria-label={t("sidebar.groupScrollRight")} onClick={() => scrollTabs(1)}>
+          <ChevronRight size={13} aria-hidden="true" />
+        </button>
+      )}
+      {editing === "" ? input(t("sidebar.groupNew")) : <button type="button" className="codex-group-tab-add" aria-label={t("sidebar.groupNew")} title={groups.length >= maxGroups ? t("sidebar.groupLimit") : t("sidebar.groupNew")} disabled={busy || groups.length >= maxGroups} onClick={() => { setValue(""); setEditing(""); }}><Plus size={13} strokeWidth={2.2} aria-hidden="true" /></button>}
     </div>
     {menu && selectedMenuGroup && createPortal(<div ref={menuRef} className="codex-project-menu codex-project-menu-portal" role="menu" style={{ left: menu.left, top: menu.top }}
       onKeyDown={(event) => {

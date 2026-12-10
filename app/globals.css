@@ -5090,40 +5090,113 @@ span.subagent-tree-disclosure { cursor: default; }
 .chat-workspace-main { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; overflow: hidden; }
 
 /* Project group tabs */
-.codex-group-tabs {
+/* The 全部|分组… row: the list scrolls, the ＋ stays reachable at the right edge.
+   A partly clipped next chip is the overflow cue, so do not mask the edges. */
+.codex-group-tabs-row {
   position: sticky;
   top: 0;
   z-index: 2;
   display: flex;
   align-items: center;
   gap: 4px;
+  padding: 6px 8px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+}
+.codex-group-tabs-wrap { position: relative; flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 1px; }
+/* A chip wider than the remaining space is cut mid-glyph; fade the strip's edge
+   so the clip reads as "more groups" instead of a rendering glitch. The arrows
+   now live outside this wrapper, so the fade never covers them or the ＋. */
+.codex-group-tabs-wrap[data-fade="right"]::after,
+.codex-group-tabs-wrap[data-fade="left"]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 26px;
+  pointer-events: none;
+}
+.codex-group-tabs-wrap[data-fade="right"]::after { right: 0; background: linear-gradient(to right, transparent 18%, var(--bg-panel) 85%); }
+.codex-group-tabs-wrap[data-fade="left"]::before { left: 0; background: linear-gradient(to left, transparent 18%, var(--bg-panel) 85%); }
+
+/* Overflow affordance: no pill background, so it never reads as a group chip
+   nor hides the count of the last visible one. */
+.codex-group-tabs-scroll {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  color: var(--text-dim);
+  background: transparent;
+  cursor: pointer;
+}
+.codex-group-tabs-scroll:hover, .codex-group-tabs-scroll:focus-visible { color: var(--text); }
+.codex-group-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
-  padding: 4px 8px;
-  background: var(--bg);
-  mask-image: linear-gradient(to right, transparent, #000 8px, #000 calc(100% - 8px), transparent);
 }
 .codex-group-tabs::-webkit-scrollbar { display: none; }
 .codex-group-tab, .codex-group-tab-add {
   flex: 0 0 auto;
-  height: 28px;
+  max-width: 132px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  color: var(--text);
+  border: 1px solid transparent;
+  border-radius: 6px;
   background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-meta);
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
 }
-.codex-group-tab[data-active="true"] { background: var(--bg-selected); }
-.codex-group-tab-count { color: var(--text-muted); font-size: 0.85em; }
-.codex-group-tab-dot { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: var(--accent); }
+.codex-group-tab-add { padding: 0 5px; justify-content: center; }
+.codex-group-tab:hover, .codex-group-tab-add:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
+.codex-group-tab[data-active="true"] {
+  background: var(--bg-selected);
+  border-color: var(--border);
+  color: var(--text);
+  font-weight: 500;
+}
+.codex-group-tab-label { overflow: hidden; text-overflow: ellipsis; }
+.codex-group-tab-count { color: var(--text-dim); font-size: 0.92em; font-variant-numeric: tabular-nums; }
+.codex-group-tab[data-active="true"] .codex-group-tab-count { color: var(--text-muted); }
+.codex-group-tab-dot { width: 5px; height: 5px; flex: 0 0 auto; border-radius: 50%; background: var(--accent); }
 .codex-group-tab-dot[data-kind="unread"] { background: var(--text-muted); }
-.codex-group-tab-add:disabled, .codex-group-tab-menu:disabled { opacity: 0.5; cursor: default; }
-.codex-group-tab-menu { border: 0; padding: 0 2px; color: var(--text-muted); background: transparent; cursor: pointer; }
-.codex-group-tab-rename { flex: 0 0 auto; width: 100px; min-width: 0; height: 24px; padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; color: var(--text); background: var(--bg); }
+.codex-group-tab-add:disabled, .codex-group-tab-menu:disabled { opacity: 0.45; cursor: default; }
+/* The per-group menu stays out of the way until the tab is used: every tab
+   carrying a visible ⋯ made the bar wide and noisy in a 260px sidebar. */
+.codex-group-tab-menu {
+  border: 0;
+  padding: 0;
+  margin-left: 1px;
+  width: 12px;
+  color: var(--text-dim);
+  background: transparent;
+  opacity: 0;
+  cursor: pointer;
+}
+.codex-group-tab:hover .codex-group-tab-menu,
+.codex-group-tab[data-active="true"] .codex-group-tab-menu,
+.codex-group-tab-menu:focus-visible,
+.codex-group-tab-menu[aria-expanded="true"] { opacity: 1; }
+.codex-group-tab-menu:hover { color: var(--text); }
+/* Touch devices have no hover, so the per-group menu must stay visible there. */
+@media (hover: none) { .codex-group-tab-menu { opacity: 1; } }
+.codex-group-tab-rename { flex: 0 0 auto; width: 96px; min-width: 0; height: 22px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 4px; color: var(--text); background: var(--bg); font-size: var(--text-meta); }
 
 .codex-group-error {
   margin: 4px 8px 0;

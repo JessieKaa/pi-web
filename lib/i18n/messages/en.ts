@@ -942,5 +942,9 @@ export const enLocale: LocalePlugin = {
     "sidebar.groupLoadFailed": "Could not load project groups.",
     "sidebar.groupSaveFailed": "Could not save the project group change.",
     "sidebar.groupChangedElsewhere": "Groups changed in another browser. The list has been refreshed; try again.",
+
+    // project group strip scroll
+    "sidebar.groupScrollLeft": "Scroll groups left",
+    "sidebar.groupScrollRight": "Scroll groups right",
   },
 };
