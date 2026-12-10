@@ -28,7 +28,7 @@ import type { BuiltinSlashCommandResult, CompactResultInfo, QueuedMessages, Slas
 import type { SkillsResponse } from "@/lib/api-types";
 import type { SessionInfo, TextContent, UserMessage } from "@/lib/types";
 import {
-  canAddSessionReference, MAX_SESSION_REFERENCES, referenceTitle, withSessionReferences,
+  canAddSessionReference, isReferenceableSession, MAX_SESSION_REFERENCES, referenceTitle, withSessionReferences,
   type SessionReferenceTarget,
 } from "@/lib/session-reference-target";
 import { findSessionReferenceQuery } from "@/lib/session-reference-query";
@@ -747,7 +747,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [referenceSessionsLoading, setReferenceSessionsLoading] = useState(false);
   const [referenceSessionsError, setReferenceSessionsError] = useState(false);
   const hashMatches = referenceSessions.filter((session) => (
-    canAddSessionReference(sessionReferences, session.id)
+    isReferenceableSession(session)
+    && canAddSessionReference(sessionReferences, session.id)
     && `${session.name ?? ""} ${session.firstMessage} ${session.cwd}`.toLocaleLowerCase().includes(hashQuery?.query.toLocaleLowerCase() ?? "")
   )).slice(0, 8);
   const [atQuery, setAtQuery] = useState<AtQueryMatch | null>(null);

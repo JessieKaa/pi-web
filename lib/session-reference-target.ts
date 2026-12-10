@@ -15,6 +15,11 @@ export function sessionReferenceToken(target: SessionReferenceTarget): string {
   return `[${referenceTitle(target)}](#session:${target.id})`;
 }
 
+/** Subagent runs are delegated work, not conversations worth quoting. */
+export function isReferenceableSession(session: { sessionRole?: string }): boolean {
+  return session.sessionRole !== "subagent";
+}
+
 export function canAddSessionReference(targets: readonly SessionReferenceTarget[], id: string): boolean {
   return targets.length < MAX_SESSION_REFERENCES
     && !targets.some((target) => target.id.toLowerCase() === id.toLowerCase());

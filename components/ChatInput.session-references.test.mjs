@@ -27,3 +27,8 @@ test("the picker only fetches sessions once, on first use", () => {
   assert.match(source, /if \(!hashTokenActive \|\| sessionsRequestedRef\.current\) return;/);
   assert.match(source, /fetch\("\/api\/sessions"\)/);
 });
+
+test("the picker never offers subagent sessions", () => {
+  assert.match(source, /isReferenceableSession\(session\)/);
+  assert.match(source, /canAddSessionReference\(sessionReferences, session\.id\)/);
+});
