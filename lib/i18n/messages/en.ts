@@ -851,5 +851,15 @@ export const enLocale: LocalePlugin = {
     "mcp.openLogin": "Open sign-in link",
     "mcp.loadFailed": "Could not load MCP config",
     "mcp.saveFailed": "Could not save MCP config",
+
+    // PlantUML diagrams — explicit, opt-in remote rendering.
+    "plantuml.render": "Render diagram",
+    "plantuml.privacyNote": "Rendering sends the diagram source to plantuml.com.",
+    "plantuml.showSource": "Show source",
+    "plantuml.hideSource": "Hide source",
+    "plantuml.loading": "Rendering diagram…",
+    "plantuml.error": "Diagram failed to render",
+    "plantuml.retry": "Retry",
+    "plantuml.diagram": "PlantUML diagram",
   },
 };

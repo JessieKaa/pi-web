@@ -851,5 +851,15 @@ export const zhCNLocale: LocalePlugin = {
     "mcp.openLogin": "打开登录链接",
     "mcp.loadFailed": "无法加载 MCP 配置",
     "mcp.saveFailed": "无法保存 MCP 配置",
+
+    // PlantUML diagrams — explicit, opt-in remote rendering.
+    "plantuml.render": "渲染图表",
+    "plantuml.privacyNote": "渲染会将图表源码发送到 plantuml.com。",
+    "plantuml.showSource": "显示源码",
+    "plantuml.hideSource": "隐藏源码",
+    "plantuml.loading": "正在渲染图表…",
+    "plantuml.error": "图表渲染失败",
+    "plantuml.retry": "重试",
+    "plantuml.diagram": "PlantUML 图表",
   },
 };
