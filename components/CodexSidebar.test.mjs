@@ -11,6 +11,29 @@ const shell = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8")
 const settings = await readFile(new URL("./SettingsPage.tsx", import.meta.url), "utf8");
 const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
 
+test("project groups load, persist, filter and mutate through the API", () => {
+  assert.match(sidebar, /import \{ ProjectGroupTabs \} from "\.\/ProjectGroupTabs"/);
+  for (const helper of ["filterProjectsByGroup", "projectGroupCounts", "nextGroupId"]) assert.match(sidebar, new RegExp(`\\b${helper}\\b`));
+  assert.match(sidebar, /fetch\("\/api\/project-groups", \{ cache: "no-store" \}\)/);
+  assert.match(sidebar, /method: "PUT"[\s\S]*?JSON\.stringify\(\{ groups: nextGroups \}\)/);
+  assert.match(sidebar, /`\/api\/project-groups\?id=\$\{encodeURIComponent\(id\)\}`[\s\S]*?method: "DELETE"/);
+  assert.match(sidebar, /method: "PATCH"[\s\S]*?JSON\.stringify\(\{ path, groupId \}\)/);
+  assert.match(sidebar, /pi-web:active-project-group/);
+  assert.match(sidebar, /localStorage\.setItem\(ACTIVE_GROUP_STORAGE_KEY, activeGroupId\)/);
+  assert.match(sidebar, /localStorage\.removeItem\(ACTIVE_GROUP_STORAGE_KEY\)/);
+  assert.match(sidebar, /projectGroupCounts\(allActiveProjects, groups, members\)/);
+  assert.match(sidebar, /filterProjectsByGroup\(allActiveProjects, members, activeGroupId\)/);
+  assert.match(sidebar, /<ProjectGroupTabs[\s\S]*?className="codex-sidebar-navigation"/);
+  const starred = sidebar.slice(sidebar.indexOf("const starredSessions ="), sidebar.indexOf("const quickSearch ="));
+  assert.match(starred, /visibleSessions/);
+  assert.doesNotMatch(starred, /activeGroupId|activeProjects|filterProjectsByGroup|members/);
+  const menu = sidebar.slice(sidebar.indexOf("{menuProject && createPortal"), sidebar.indexOf("{pendingConfirmation?.type"));
+  assert.match(menu, /sidebar\.groupUngrouped/);
+  assert.match(menu, /\.\.\.sortedGroups/);
+  assert.match(menu, /role="menuitemradio"[\s\S]*?aria-checked=\{groupIdFor\(members, project\.path\) === group\.id\}/);
+  assert.match(menu, /assignProjectGroup\(project\.path, group\.id\)/);
+});
+
 test("AppShell renders the Codex project sidebar instead of the legacy sidebar", () => {
   assert.match(shell, /import \{ CodexSidebar \} from "\.\/CodexSidebar"/);
   assert.match(shell, /<CodexSidebar/);

@@ -19,6 +19,7 @@ import { sessionIdsToArchive } from "@/lib/sidebar-archive-all";
 import { fetchJsonCached } from "@/lib/api-cache";
 import { filterProjectSessions, matchesSidebarQuery, sidebarProjectName, sidebarSessionTitle } from "@/lib/codex-sidebar-search";
 import type { ProjectPreference } from "@/lib/project-registry";
+import { assignGroup, filterProjectsByGroup, groupIdFor, GROUP_ID_PATTERN, MAX_PROJECT_GROUPS, nextGroupId, projectGroupCounts, removeGroup, type ProjectGroup, type ProjectGroups } from "@/lib/project-groups";
 import { discloseProjectSessions, PROJECT_SESSION_INCREMENT, PROJECT_SESSION_INITIAL_LIMIT } from "@/lib/project-session-disclosure";
 import { buildRecentProjectGroups, filterRecentProjectGroups, pruneHiddenRecentSessions, readHiddenRecentSessions, writeHiddenRecentSessions } from "@/lib/recent-sessions";
 import { dispatchSessionRowContextMenu } from "@/lib/session-row-context-menu";
@@ -27,6 +28,7 @@ import type { SessionInfo } from "@/lib/types";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { DialogShell } from "./DialogShell";
 import { GitChangesPanel } from "./GitChangesPanel";
+import { ProjectGroupTabs } from "./ProjectGroupTabs";
 
 interface Props {
   selectedSessionId: string | null;
@@ -68,6 +70,7 @@ type QuickResult =
   | { type: "project"; project: ProjectView }
   | { type: "session"; session: SessionInfo; project: ProjectView };
 
+const ACTIVE_GROUP_STORAGE_KEY = "pi-web:active-project-group";
 const COLLAPSED_STORAGE_KEY = "pi-web:collapsed-projects";
 const PROJECT_DISCLOSURE_INITIALIZED_KEY = "pi-web:project-disclosure-initialized";
 const UNREAD_STORAGE_KEY = "pi-web:unread-session-ids";
@@ -81,6 +84,14 @@ const RUNNING_EVENTS_RETRY_MAX_MS = 10_000;
 const RUNNING_SNAPSHOT_POLL_MS = 2_500;
 /** The route pushes a snapshot every 30s; silence past this means a dead socket. */
 const RUNNING_EVENTS_STALE_MS = 90_000;
+
+function readActiveGroup(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const id = localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY);
+    return id && GROUP_ID_PATTERN.test(id) ? id : null;
+  } catch { return null; }
+}
 
 function readStringSet(key: string): Set<string> {
   if (typeof window === "undefined") return new Set();
@@ -205,6 +216,12 @@ export function CodexSidebar({
   const { t, locale } = useI18n();
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [preferences, setPreferences] = useState<ProjectPreference[]>([]);
+  const [groups, setGroups] = useState<ProjectGroup[]>([]);
+  const [members, setMembers] = useState<Record<string, string>>({});
+  const [activeGroupId, setActiveGroupId] = useState<string | null>(readActiveGroup);
+  const [groupBusy, setGroupBusy] = useState(false);
+  const groupMutationRef = useRef(false);
+  const groupRevisionRef = useRef(0);
   const [selectedCwd, setSelectedCwd] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -261,7 +278,8 @@ export function CodexSidebar({
   const fetchData = useCallback(async (force: boolean) => {
     // Revalidating reads: the shell asks for this list from several places, and
     // an unchanged catalogue comes back as 304 instead of megabytes of JSON.
-    const [sessionData, projectData] = await Promise.all([
+    const groupRevision = groupRevisionRef.current;
+    const [sessionData, projectData, groupData] = await Promise.all([
       fetchJsonCached<{ sessions: SessionInfo[]; runningSessionIds?: string[] }>(
         // `?force=1` makes the server rescan, while the ETag still lets an
         // unchanged catalogue come back as a bodyless 304.
@@ -269,7 +287,16 @@ export function CodexSidebar({
         { cacheKey: "/api/sessions" },
       ),
       fetchJsonCached<{ projects: ProjectPreference[] }>("/api/projects"),
+      fetch("/api/project-groups", { cache: "no-store" }).then(async (response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json() as Promise<ProjectGroups>;
+      }),
     ]);
+    if (!groupMutationRef.current && groupRevision === groupRevisionRef.current) {
+      setGroups(groupData.groups);
+      setMembers(groupData.members);
+      setActiveGroupId((id) => id && !groupData.groups.some((group) => group.id === id) ? null : id);
+    }
     setSessions(sessionData.sessions);
     setPreferences(projectData.projects);
     setRunningIds((current) => current.size ? current : new Set(sessionData.runningSessionIds ?? []));
@@ -309,6 +336,12 @@ export function CodexSidebar({
   }, [fetchData]);
 
   useEffect(() => { void loadData(false); }, [loadData, refreshKey]);
+  useEffect(() => {
+    try {
+      if (activeGroupId === null) localStorage.removeItem(ACTIVE_GROUP_STORAGE_KEY);
+      else localStorage.setItem(ACTIVE_GROUP_STORAGE_KEY, activeGroupId);
+    } catch { /* Browser storage is best-effort. */ }
+  }, [activeGroupId]);
   useEffect(() => { writeStringSet(COLLAPSED_STORAGE_KEY, collapsed); }, [collapsed]);
   useEffect(() => { writeStringSet(UNREAD_STORAGE_KEY, unreadIds); }, [unreadIds]);
   useEffect(() => { writeHiddenRecentSessions(hiddenRecentAt); }, [hiddenRecentAt]);
@@ -394,12 +427,29 @@ export function CodexSidebar({
   }, [discovered, preferences]);
 
   const filterQuery = filter.trim().toLowerCase();
-  const visibleProjects = projects.filter((project) => filterProjectSessions(project, filterQuery) !== null);
+  const visibleProjects = filterProjectsByGroup(projects.filter((project) => filterProjectSessions(project, filterQuery) !== null), members, activeGroupId);
 
-  const activeProjects = useMemo(
+  const allActiveProjects = useMemo(
     () => projects.filter((project) => !project.removed && !project.archived),
     [projects],
   );
+  const activeProjects = useMemo(
+    () => filterProjectsByGroup(allActiveProjects, members, activeGroupId),
+    [allActiveProjects, members, activeGroupId],
+  );
+  const sortedGroups = useMemo(() => [...groups].sort((a, b) => a.order - b.order), [groups]);
+  const counts = useMemo(() => projectGroupCounts(allActiveProjects, groups, members), [allActiveProjects, groups, members]);
+  const { runningGroupIds, unreadGroupIds } = useMemo(() => {
+    const runningGroupIds = new Set<string>();
+    const unreadGroupIds = new Set<string>();
+    for (const project of allActiveProjects) {
+      const id = groupIdFor(members, project.path);
+      if (!id) continue;
+      if (project.sessions.some((session) => activeRootIds.has(session.id))) runningGroupIds.add(id);
+      if (project.sessions.some((session) => unreadIds.has(session.id))) unreadGroupIds.add(id);
+    }
+    return { runningGroupIds, unreadGroupIds };
+  }, [activeRootIds, allActiveProjects, members, unreadIds]);
   useEffect(() => {
     if (loading || error) return;
     setHiddenRecentAt((current) => {
@@ -464,6 +514,65 @@ export function CodexSidebar({
       .map((project) => project.path);
     setCollapsed(new Set(inactivePaths));
   }, [activeProjects, loading, selectedProject?.path]);
+
+  const mutateGroups = useCallback(async (next: ProjectGroups, url: string, options: RequestInit, deletedActive = false) => {
+    if (groupMutationRef.current) return;
+    groupMutationRef.current = true;
+    groupRevisionRef.current++;
+    setGroupBusy(true);
+    const previous = { groups, members };
+    setGroups(next.groups);
+    setMembers(next.members);
+    if (deletedActive) setActiveGroupId(null);
+    try {
+      const response = await fetch(url, options);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json() as ProjectGroups;
+      setGroups(data.groups);
+      setMembers(data.members);
+      setActiveGroupId((id) => id && !data.groups.some((group) => group.id === id) ? null : id);
+    } catch (cause) {
+      setGroups(previous.groups);
+      setMembers(previous.members);
+      if (deletedActive) setActiveGroupId((id) => id === null ? activeGroupId : id);
+      console.warn("Failed to update project groups", cause);
+    } finally {
+      groupRevisionRef.current++;
+      groupMutationRef.current = false;
+      setGroupBusy(false);
+    }
+  }, [activeGroupId, groups, members]);
+
+  const putGroups = useCallback((nextGroups: ProjectGroup[]) => {
+    void mutateGroups({ groups: nextGroups, members }, "/api/project-groups", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ groups: nextGroups }),
+    });
+  }, [members, mutateGroups]);
+  const createGroup = useCallback((name: string) => {
+    if (groups.length >= MAX_PROJECT_GROUPS) return;
+    putGroups([...groups, { id: nextGroupId(groups), name, order: groups.length ? Math.max(...groups.map((group) => group.order)) + 1 : 0 }]);
+  }, [groups, putGroups]);
+  const renameGroup = useCallback((id: string, name: string) => {
+    putGroups(groups.map((group) => group.id === id ? { ...group, name } : group));
+  }, [groups, putGroups]);
+  const moveGroup = useCallback((id: string, direction: "left" | "right") => {
+    const next = [...sortedGroups];
+    const from = next.findIndex((group) => group.id === id);
+    const to = from + (direction === "left" ? -1 : 1);
+    if (from < 0 || to < 0 || to >= next.length) return;
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    putGroups(next.map((group, order) => ({ ...group, order })));
+  }, [putGroups, sortedGroups]);
+  const deleteGroup = useCallback((id: string) => {
+    void mutateGroups(removeGroup(groups, members, id), `/api/project-groups?id=${encodeURIComponent(id)}`, { method: "DELETE" }, activeGroupId === id);
+  }, [activeGroupId, groups, members, mutateGroups]);
+  const assignProjectGroup = useCallback((path: string, groupId: string | null) => {
+    void mutateGroups({ groups, members: assignGroup(members, path, groupId) }, "/api/project-groups", {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, groupId }),
+    });
+    setMenuProject(null);
+  }, [groups, members, mutateGroups]);
 
   const saveProjects = useCallback(async (next: ProjectPreference[], mutation: object) => {
     setPreferences(next);
@@ -975,6 +1084,11 @@ export function CodexSidebar({
         </div>
       )}
 
+      <ProjectGroupTabs groups={sortedGroups} counts={counts} activeGroupId={activeGroupId}
+        runningGroupIds={runningGroupIds} unreadGroupIds={unreadGroupIds} maxGroups={MAX_PROJECT_GROUPS}
+        busy={groupBusy} onSelect={setActiveGroupId} onCreate={createGroup} onRename={renameGroup}
+        onDelete={deleteGroup} onMove={moveGroup} />
+
       <div className="codex-sidebar-navigation">
       <section className="codex-sidebar-section codex-sidebar-recent">
         <button type="button" className="codex-sidebar-section-heading" onClick={() => setRecentOpen((open) => !open)} aria-expanded={recentOpen}>
@@ -1338,8 +1452,18 @@ export function CodexSidebar({
             ref={menuRef}
             className="codex-project-menu codex-project-menu-portal"
             role="menu"
-            style={{ left: menuProject.left, top: menuProject.top }}
+            style={{ left: menuProject.left, top: menuProject.top, maxHeight: `calc(100vh - ${menuProject.top + 8}px)`, overflowY: "auto" }}
           >
+            <div role="group" aria-label={t("sidebar.groupMenu")} style={{ maxHeight: "40vh", overflowY: "auto" }}>
+              <div>{t("sidebar.groupMenu")}</div>
+              {[{ id: null, name: t("sidebar.groupUngrouped") }, ...sortedGroups].map((group) => (
+                <button key={group.id ?? "__ungrouped"} type="button" role="menuitemradio"
+                  aria-checked={groupIdFor(members, project.path) === group.id} disabled={groupBusy}
+                  onClick={() => assignProjectGroup(project.path, group.id)}>
+                  <span aria-hidden="true">{groupIdFor(members, project.path) === group.id ? "✓" : "　"}</span>{group.name}
+                </button>
+              ))}
+            </div>
             <button type="button" role="menuitem" onClick={() => { updateProject(project.path, { pinned: !project.pinned }); setMenuProject(null); }}>{project.pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}{project.pinned ? t("sidebar.unpin") : t("sidebar.pin")}</button>
             <button type="button" role="menuitem" onClick={() => { moveProject(project.path, -1); setMenuProject(null); }}><ArrowUp size={14} aria-hidden="true" />{t("sidebar.moveUp")}</button>
             <button type="button" role="menuitem" onClick={() => { moveProject(project.path, 1); setMenuProject(null); }}><ArrowDown size={14} aria-hidden="true" />{t("sidebar.moveDown")}</button>
