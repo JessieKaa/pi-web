@@ -24,3 +24,15 @@ export function isSessionLeaseActive(
 ): boolean {
   return typeof expiresAt === "number" && expiresAt > now;
 }
+
+/**
+ * A half-open SSE (laptop sleep, Browser freeze) renews the lease forever because
+ * the server never learns the client is gone. After this many renewals (~30 min at
+ * the default 15 s heartbeat) the stream stops renewing, so the session can idle
+ * out; the next request simply re-creates the wrapper.
+ */
+export const MAX_LEASE_RENEWALS = 120;
+
+export function shouldRenewLease(renewals: number): boolean {
+  return Number.isFinite(renewals) && renewals < MAX_LEASE_RENEWALS;
+}

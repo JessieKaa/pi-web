@@ -4,6 +4,7 @@ import {
   type AgentEventLike,
 } from "./agent-event-wire";
 import { getPromptGeneration } from "./prompt-generation";
+import { shouldRenewLease } from "./session-liveness";
 
 export interface AgentEventStreamSession {
   readonly isStreaming: boolean;
@@ -176,8 +177,17 @@ export function createAgentEventStream(
       }
       req.signal.addEventListener("abort", abortHandler, { once: true });
 
+      let leaseRenewals = 0;
       heartbeat = setInterval(() => {
-        if (leasedSession?.hasActiveSessionLease?.()) leasedSession.setSessionLease?.();
+        if (leasedSession?.hasActiveSessionLease?.()) {
+          if (shouldRenewLease(leaseRenewals)) {
+            leaseRenewals += 1;
+            leasedSession.setSessionLease?.();
+          } else {
+            // Stop renewing: a stream that never closed must not pin the session.
+            leasedSession = undefined;
+          }
+        }
         enqueueText(":\n\n");
         encode({ type: "heartbeat" });
       }, HEARTBEAT_INTERVAL_MS);

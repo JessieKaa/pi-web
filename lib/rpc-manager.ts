@@ -2,6 +2,8 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { createAgentSessionFromServices, createAgentSessionServices, createCodemodeExtension, createMcpExtension, createToolSearchExtension, getAgentDir, initTheme, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import type { CacheWarmingMode } from "@earendil-works/pi-coding-agent";
 import { queueModesFromGlobal, type QueueMode } from "./queue-modes";
+import { canReachIndirectMcpTools, filterReachableMcpServers } from "./mcp-reachability";
+import { loadMcpConfigForSession } from "./mcp-runtime-config";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
 import { existsSync, realpathSync, statSync, writeFileSync } from "fs";
@@ -153,6 +155,35 @@ const IDLE_RESET_EVENT_TYPES = new Set([
 ]);
 
 const DEFAULT_SESSION_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+/**
+ * An MCP child that ignores its transport close, or an extension that never
+ * settles, must not keep a wrapper (and its child processes) resident forever.
+ * Session teardown proceeds after this deadline.
+ */
+function resolveShutdownTimeoutMs(raw = process.env.PI_WEB_SESSION_SHUTDOWN_TIMEOUT_MS): number {
+  const parsed = Number(raw);
+  return raw !== undefined && raw !== "" && Number.isFinite(parsed) && parsed >= 0 ? parsed : 5_000;
+}
+const SESSION_SHUTDOWN_TIMEOUT_MS = resolveShutdownTimeoutMs();
+const DEBUG_SESSIONS = process.env.PI_WEB_DEBUG_SESSIONS === "1";
+
+function debugSession(message: string, detail: Record<string, unknown> = {}): void {
+  if (!DEBUG_SESSIONS) return;
+  console.log(`[pi-web] ${message}`, JSON.stringify(detail));
+}
+
+type SettleOutcome = { status: "settled"; error?: unknown } | { status: "timeout" };
+
+/** Resolve after `ms` or when `work` settles, whichever comes first. */
+function settleWithin(work: Promise<unknown>, ms: number): Promise<SettleOutcome> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve({ status: "timeout" }), ms);
+    void work.then(
+      () => { clearTimeout(timer); resolve({ status: "settled" }); },
+      (error) => { clearTimeout(timer); resolve({ status: "settled", error }); },
+    );
+  });
+}
 /** Grace period for flushing running turns once SIGTERM arrives. */
 const SHUTDOWN_EXIT_GRACE_MS = 3_000;
 
@@ -232,11 +263,35 @@ function withExtensionTools(
 // CLI loads these itself. SDK sessions only get them when the factories are passed in,
 // and `-builtin:<name>` still disables one. OAuth stays in chat: a browser on this host
 // is not the user's.
-function piWebBuiltinExtensions() {
+function piWebBuiltinExtensions(canReachIndirectMcp: () => boolean) {
   return [
     { name: "codemode", factory: createCodemodeExtension(), replaceable: true, builtin: true },
     { name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
-    { name: "mcp", factory: createMcpExtension({ openUrl: () => {} }), replaceable: true, builtin: true },
+    {
+      name: "mcp",
+      // The SDK connects every enabled server at session start. Drop the servers
+      // this session can never call (hidden, or indirect-only without codemode /
+      // tool_search) so they do not spawn a child process per session.
+      factory: createMcpExtension({
+        openUrl: () => {},
+        loadConfig: (ctx) => {
+          const agentDir = getAgentDir();
+          const loaded = loadMcpConfigForSession({
+            agentDir,
+            cwd: ctx.cwd,
+            projectTrusted: getProjectTrustStatus(ctx.cwd, agentDir).trusted,
+          });
+          return {
+            ...loaded,
+            servers: filterReachableMcpServers(loaded.servers, {
+              canReachIndirect: canReachIndirectMcp(),
+            }),
+          };
+        },
+      }),
+      replaceable: true,
+      builtin: true,
+    },
   ];
 }
 
@@ -269,8 +324,15 @@ export class AgentSessionWrapper {
   private onDestroyCallback: (() => void) | null = null;
   private shutdownPromise: Promise<void> | null = null;
   private sessionShutdownEmitted = false;
+  private unregistered = false;
   private forceShutdownOnIdle = false;
   private sessionLeaseExpiresAt = 0;
+  /**
+   * Whether this session can call tools that are not declared to the model.
+   * MCP servers were filtered on it at session start; enabling codemode or
+   * tool_search later re-binds extensions so they connect.
+   */
+  mcpIndirectGate: { indirectReachable: boolean } | null = null;
   private _alive = true;
   private liveSubagentSessionIds: string[] = [];
   private uiPromptDepth = 0;
@@ -341,6 +403,7 @@ export class AgentSessionWrapper {
     });
     this.resetIdleTimer();
     notifyRunningChange();
+    debugSession("session started", { sessionId: this.inner.sessionId, idleTimeoutMs: SESSION_IDLE_TIMEOUT_MS });
   }
 
   setForceEmptySystemPrompt(force: boolean): void {
@@ -604,13 +667,16 @@ export class AgentSessionWrapper {
     if (!this.isRunning()) this.forceShutdownOnIdle = false;
     this.idleTimer = setTimeout(() => {
       if (this.hasActiveSessionLease()) {
+        debugSession("idle deferred: active lease", { sessionId: this.inner.sessionId });
         this.resetIdleTimer();
         return;
       }
       if (this.isRunning() && !this.forceShutdownOnIdle) {
+        debugSession("idle deferred: still running", { sessionId: this.inner.sessionId });
         this.resetIdleTimer();
         return;
       }
+      debugSession("idle eviction", { sessionId: this.inner.sessionId, running: this.isRunning() });
       void this.shutdown().catch((error) => {
         console.error("[pi-web] failed to shut down idle session:", error instanceof Error ? error.message : error);
       });
@@ -1036,6 +1102,25 @@ export class AgentSessionWrapper {
         this.inner.setActiveToolsByName(withExtensionTools(this.inner, toolNames, this.suspendedModelOnlyTools));
         if (toolNames.length > 0) this.suspendedModelOnlyTools.clear();
         this.syncSystemPromptOverride();
+        // Servers this session could not reach were filtered out at session start.
+        // Enabling codemode or tool_search now requires a re-bind to connect them.
+        const gate = this.mcpIndirectGate;
+        if (gate) {
+          const next = canReachIndirectMcpTools(toolNames);
+          const was = gate.indirectReachable;
+          gate.indirectReachable = next;
+          if (!was && next) {
+            try {
+              await this.inner.reload();
+              debugSession("mcp reachability enabled; extensions rebound", { sessionId: this.inner.sessionId });
+            } catch (error) {
+              console.warn(
+                "[pi-web] could not re-bind extensions after enabling indirect tools:",
+                error instanceof Error ? error.message : error,
+              );
+            }
+          }
+        }
         return null;
       }
 
@@ -1128,6 +1213,10 @@ export class AgentSessionWrapper {
   destroy(): void {
     if (!this._alive) return;
     this._alive = false;
+    // Unregister before the async teardown: a hanging extension (`session_shutdown`
+    // never settles, e.g. an MCP child ignoring its close) must not leave the
+    // wrapper — and its child processes — reachable under this session id.
+    this.unregister();
     // Queued subagent completion notifications target this wrapper; the results
     // stay readable via get_subagent_result, but nothing may flush into a
     // session that is going away.
@@ -1144,12 +1233,15 @@ export class AgentSessionWrapper {
     this.activeToolEvents.clear();
     this.clearExtensionWidgets(false);
 
+    let disposed = false;
     const finishDispose = () => {
+      if (disposed) return;
+      disposed = true;
       try {
         this.inner.dispose();
       } finally {
         try {
-          this.onDestroyCallback?.();
+          this.unregister();
         } finally {
           notifyRunningChange();
         }
@@ -1171,17 +1263,38 @@ export class AgentSessionWrapper {
       return;
     }
 
-    void (async () => emit.call(
+    const emission = (async () => emit.call(
       this.inner.extensionRunner,
       { type: "session_shutdown", reason: "quit" },
-    ))()
-      .catch((error) => {
+    ))().catch((error) => {
+      console.error(
+        "[pi-web] session_shutdown before dispose failed:",
+        error instanceof Error ? error.message : error,
+      );
+    });
+    void settleWithin(emission, SESSION_SHUTDOWN_TIMEOUT_MS).then((outcome) => {
+      if (outcome.status === "timeout") {
         console.error(
-          "[pi-web] session_shutdown before dispose failed:",
-          error instanceof Error ? error.message : error,
+          `[pi-web] session_shutdown did not settle within ${SESSION_SHUTDOWN_TIMEOUT_MS}ms; disposing anyway`,
         );
-      })
-      .finally(finishDispose);
+        debugSession("session_shutdown timeout", { sessionId: this.inner.sessionId });
+      }
+      finishDispose();
+    });
+  }
+
+  /** Registry removal, once, whichever teardown path runs first. */
+  private unregister(): void {
+    if (this.unregistered) return;
+    this.unregistered = true;
+    try {
+      this.onDestroyCallback?.();
+    } catch (error) {
+      console.error(
+        "[pi-web] session unregister failed:",
+        error instanceof Error ? error.message : error,
+      );
+    }
   }
 
   async shutdown(): Promise<void> {
@@ -1189,13 +1302,16 @@ export class AgentSessionWrapper {
     if (!this._alive) return;
 
     this.shutdownPromise = (async () => {
+      const startedAt = Date.now();
+      let failure: unknown;
       try {
-        try {
-          await this.waitForExtensionsBound();
-        } catch (error) {
+        const bound = await settleWithin(this.waitForExtensionsBound(), SESSION_SHUTDOWN_TIMEOUT_MS);
+        if (bound.status === "timeout") {
+          debugSession("extension binding timeout during shutdown", { sessionId: this.inner.sessionId });
+        } else if (bound.error) {
           console.error(
             "[pi-web] extension binding failed before session shutdown:",
-            error instanceof Error ? error.message : error,
+            bound.error instanceof Error ? bound.error.message : bound.error,
           );
         }
         // Flush any in-flight turn (including tool results) before disposing;
@@ -1214,11 +1330,24 @@ export class AgentSessionWrapper {
         }
         if (!this.sessionShutdownEmitted) {
           this.sessionShutdownEmitted = true;
-          await this.inner.extensionRunner.emit?.({ type: "session_shutdown", reason: "quit" });
+          const emission = this.inner.extensionRunner.emit?.({ type: "session_shutdown", reason: "quit" });
+          if (emission) {
+            const outcome = await settleWithin(Promise.resolve(emission), SESSION_SHUTDOWN_TIMEOUT_MS);
+            if (outcome.status === "timeout") {
+              console.error(
+                `[pi-web] session_shutdown did not settle within ${SESSION_SHUTDOWN_TIMEOUT_MS}ms; disposing anyway`,
+              );
+            } else if (outcome.error) {
+              failure = outcome.error;
+            }
+          }
         }
       } finally {
+        debugSession("session shutdown", { sessionId: this.inner.sessionId, elapsedMs: Date.now() - startedAt });
         this.destroy();
       }
+      // Teardown already happened; report the extension failure to the caller as before.
+      if (failure !== undefined) throw failure;
     })();
     return this.shutdownPromise;
   }
@@ -2257,6 +2386,7 @@ export async function startRpcSession(
       : projectTrustReloadOptions(sessionCwd, agentDir);
     installEmbeddedHostCompat();
     const reasoningRouter = createReasoningRouterExtension();
+    const mcpIndirectGate = { indirectReachable: canReachIndirectMcpTools(toolNames) };
     const embeddedHost = createEmbeddedHostCompatExtension({ cwd: sessionCwd });
     // Pi 0.86 forces prompts from a `before_agent_start` handler; this holder is the live value
     // the wrapper writes (chat-only sessions empty it, subagent profiles replace it).
@@ -2279,7 +2409,7 @@ export async function startRpcSession(
           }
         : {
             extensionFactories: [
-              ...piWebBuiltinExtensions(),
+              ...piWebBuiltinExtensions(() => mcpIndirectGate.indirectReachable),
               systemPromptOverrideExtension,
               createProjectCommandBashExtension({
                 cwd: sessionCwd,
@@ -2366,6 +2496,7 @@ export async function startRpcSession(
     if (subagentResources?.exactSystemPrompt !== undefined) {
       wrapper.setExactSystemPrompt(subagentResources.exactSystemPrompt);
     }
+    wrapper.mcpIndirectGate = mcpIndirectGate;
     wrapper.start();
 
     const realSessionId = inner.sessionId as string;

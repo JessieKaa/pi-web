@@ -125,6 +125,12 @@ hooks/
 - `globalThis` survives Vite/TanStack hot reload; plain module-level Map does not
 - Idle timeout: 10 minutes. Concurrent `startRpcSession()` calls share a single start Promise (`globalThis.__piStartLocks`)
 
+### Session teardown, MCP child processes, and their diagnostics
+- `shutdown()`/`destroy()` are bounded: the `session_shutdown` emit and the extension binding wait each get `PI_WEB_SESSION_SHUTDOWN_TIMEOUT_MS` (default 5000) before teardown continues. `destroy()` removes the wrapper from `globalThis.__piSessions` **before** the async teardown, so a hanging extension or an MCP child that ignores its transport close cannot pin the wrapper (and its child processes) forever. Keep the "unregister first" ordering: the tests assert it.
+- Every idle-session wrapper owns one MCP child process per enabled server (`npm exec chrome-devtools-mcp`, `node rea.mjs mcp`). A leaked wrapper therefore leaks ~60-65 MB per server. `PI_WEB_DEBUG_SESSIONS=1` logs `session started`, `idle deferred: …`, `idle eviction`, and `session shutdown` with elapsed ms; use it before changing eviction logic.
+- An active SSE stream owns a session lease and renews it on the heartbeat; renewal stops after `MAX_LEASE_RENEWALS` (`lib/session-liveness.ts`, ~30 min at the default 15 s heartbeat) so a half-open socket cannot keep a wrapper alive indefinitely. The next request simply re-creates the wrapper.
+- When eviction works, MCP children are reaped with the wrapper (verified live: 2 children → 0, shutdown 16 ms).
+
 ### Fork copies the file, then shuts the wrapper down
 `send("fork")` does **not** call `AgentSession.fork()` (it mutates `inner.sessionId` in place and poisons the `parentSession` chain). Instead it copies through `SessionManager.createBranchedSession()` / `newSession({ parentSession })`, captures the new session id, then calls `this.shutdown()` — which flushes any in-flight turn (`await inner.abort()`) before disposing. The next request for the original session reloads a clean AgentSession from the original file.
 
@@ -188,6 +194,8 @@ Pi hardcodes its discovery list in `loadContextFileFromDir()` — `AGENTS.overri
 - Tool schemas come from `typebox` (`Type` is no longer re-exported by `pi-ai`). It is a pinned direct dependency at the SDK's exact version so both share one hoisted copy.
 - `before_agent_start` is a union now: `messageType: "user"` carries `prompt`, `messageType: "custom"` carries the injected `message`. Read prompt text through a narrowing helper instead of touching `.prompt`.
 - `/api/mcp` edits global or trusted-project `mcp.json`. Internal SDK MCP modules resolve from `getPackageDir()`; Vite's development runner does not support `import.meta.resolve`.
+- The SDK connects **every** enabled MCP server on `session_start`, whatever its exposure. `piWebBuiltinExtensions()` therefore passes a per-session `loadConfig` filter (`lib/mcp-reachability.ts`): a session does not connect a server whose tools it can never call — `hidden`-only servers, and `codemode`/`deferred`-only servers in a session whose tool allow-list has neither `codemode` nor `tool_search`. `direct` servers always connect; unknown exposure values stay reachable. Measured: a `read,bash` session spends 0 MCP child processes instead of 2.
+- Because `loadConfig` runs only at session start, `set_tools` flips `mcpIndirectGate` and calls `inner.reload()` when codemode/tool_search appear for the first time, so the filtered servers connect then. Reload preserves the active tool list.
 - `/api/local/<port>/...` proxies loopback preview links. Every response carries a CSP sandbox without `allow-same-origin`; browser credentials and cookies stay outside the proxy boundary. Preserve the sandbox for active non-HTML documents too. Cookie login, origin storage, and some script-driven previews require a separate application origin.
 
 ### Auth and model config
