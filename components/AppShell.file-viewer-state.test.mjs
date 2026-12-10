@@ -29,3 +29,12 @@ test("the active viewer restores tab state and saves it with a revision", () => 
 test("closing the file panel pauses the active viewer watcher", () => {
   assert.match(fileContentBlock(), /watchEnabled=\{rightPanelOpen\}/);
 });
+
+test("the file panel resolves project and temp upload folders on the server", () => {
+  assert.match(source, /readUploadDestination\(\)/);
+  assert.match(source, /writeUploadDestination\(uploadDestination\)/);
+  assert.match(source, /const uploadDirectory = uploadDestination === "contextual" \? contextualUploadDirectory : resolvedUploadDirectory/);
+  assert.match(source, /fetch\(`\/api\/upload-directory\?\$\{query\.toString\(\)\}`\)/);
+  assert.match(source, /new URLSearchParams\(\{ cwd: activeCwd, mode: uploadDestination \}\)/);
+  assert.match(source, /files\.uploadDestinationFailed/);
+});

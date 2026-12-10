@@ -910,5 +910,13 @@ export const zhCNLocale: LocalePlugin = {
     "models.deleteSelected": "删除所选模型",
     "models.confirmDeleteSelected": "删除 {name} 中选中的 {count} 个模型？",
     "sidebar.archiveAllSessions": "归档所有会话",
+
+    // upload destination
+    "settings.uploadDestination": "上传位置",
+    "settings.uploadDestinationDescription": "文件面板保存上传文件的目录。",
+    "settings.uploadDestination_contextual": "当前文件所在目录",
+    "settings.uploadDestination_project": "项目统一目录（.pi-web-uploads）",
+    "settings.uploadDestination_temp": "临时上传目录",
+    "files.uploadDestinationFailed": "无法解析上传目录。",
   },
 };

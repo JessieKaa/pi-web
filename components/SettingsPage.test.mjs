@@ -281,3 +281,16 @@ test("every subagent settings label has both locales and a style", () => {
     assert.match(styles, new RegExp(`\\.${className}[\\s,{:.]`), `globals.css does not style ${className}`);
   }
 });
+
+test("general settings own the upload destination choice", () => {
+  assert.match(settings, /uploadDestination: UploadDestination/);
+  assert.match(settings, /onUploadDestinationChange: \(value: UploadDestination\) => void/);
+  assert.match(settings, /id="settings-upload-destination"/);
+  assert.match(settings, /UPLOAD_DESTINATIONS\.map\(\(destination\) =>/);
+  assert.match(settings, /parseUploadDestination\(event\.target\.value\) \?\? "contextual"/);
+  for (const key of ["settings.uploadDestination", "settings.uploadDestinationDescription",
+    "settings.uploadDestination_contextual", "settings.uploadDestination_project", "settings.uploadDestination_temp"]) {
+    assert.ok(messagesEn.includes(`"${key}":`), key);
+    assert.ok(messagesZh.includes(`"${key}":`), key);
+  }
+});

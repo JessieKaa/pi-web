@@ -46,6 +46,7 @@ import { BranchNavigator } from "./BranchNavigator";
 import { CopyWorkingDirectoryButton } from "./CopyWorkingDirectoryButton";
 import { FileUploadButton, type FileUploadButtonHandle } from "./FileUploadButton";
 import { uploadDirectoryFor } from "@/lib/file-upload-target";
+import { readUploadDestination, writeUploadDestination, type UploadDestination } from "@/lib/upload-preferences";
 import { useTheme } from "@/hooks/useTheme";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { useI18n } from "@/hooks/useI18n";
@@ -172,6 +173,8 @@ export function AppShell() {
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const fileUploadRef = useRef<FileUploadButtonHandle>(null);
   const [fileUploadError, setFileUploadError] = useState<string | null>(null);
+  const [uploadDestination, setUploadDestination] = useState<UploadDestination>(() => readUploadDestination());
+  const [resolvedUploadDirectory, setResolvedUploadDirectory] = useState<string | null>(null);
   const [fileDragOver, setFileDragOver] = useState(false);
   const [mobileToolbarMoreOpen, setMobileToolbarMoreOpen] = useState(false);
   const [mobileToolbarOverflow, setMobileToolbarOverflow] = useState(true);
@@ -1243,7 +1246,38 @@ export function AppShell() {
   }, [projectTrustBusy, projectTrustCwd]);
 
   const activeFileTab = fileTabs.find((tab) => tab.id === activeFileTabId) ?? null;
-  const uploadDirectory = uploadDirectoryFor(activeFileTab?.filePath, activeCwd);
+  const contextualUploadDirectory = uploadDirectoryFor(activeFileTab?.filePath, activeCwd);
+  const uploadDirectory = uploadDestination === "contextual" ? contextualUploadDirectory : resolvedUploadDirectory;
+
+  useEffect(() => {
+    writeUploadDestination(uploadDestination);
+  }, [uploadDestination]);
+
+  // Project and temp destinations live on the server (mkdir + temp root + allow-list).
+  useEffect(() => {
+    if (uploadDestination === "contextual" || !activeCwd) {
+      setResolvedUploadDirectory(null);
+      return;
+    }
+    let cancelled = false;
+    const query = new URLSearchParams({ cwd: activeCwd, mode: uploadDestination });
+    if (activeFileTab?.filePath) query.set("file", activeFileTab.filePath);
+    fetch(`/api/upload-directory?${query.toString()}`)
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+      .then((data: { directory?: string } | null) => {
+        if (cancelled) return;
+        setResolvedUploadDirectory(data?.directory ?? null);
+        setFileUploadError(data?.directory ? null : translate("files.uploadDestinationFailed"));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setResolvedUploadDirectory(null);
+        setFileUploadError(translate("files.uploadDestinationFailed"));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCwd, activeFileTab?.filePath, uploadDestination, translate]);
 
   function isFileDropInput(target: EventTarget | null) {
     return target instanceof Element && Boolean(target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])'));
@@ -2586,6 +2620,8 @@ export function AppShell() {
         onTokenSpeedToggle={onTokenSpeedToggle}
         quoteSelectionEnabled={quoteSelectionEnabled}
         onQuoteSelectionChange={handleQuoteSelectionChange}
+        uploadDestination={uploadDestination}
+        onUploadDestinationChange={setUploadDestination}
         onClose={() => setSettingsOpen(false)}
         onRegisterSettingsBack={(handler) => { settingsBackHandlerRef.current = handler; }}
         onModelsChanged={() => setModelsRefreshKey((key) => key + 1)}

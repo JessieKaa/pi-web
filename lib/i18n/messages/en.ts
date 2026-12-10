@@ -910,5 +910,13 @@ export const enLocale: LocalePlugin = {
     "models.deleteSelected": "Delete selected",
     "models.confirmDeleteSelected": "Delete {count} selected models from {name}?",
     "sidebar.archiveAllSessions": "Archive all sessions",
+
+    // upload destination
+    "settings.uploadDestination": "Upload destination",
+    "settings.uploadDestinationDescription": "Where the file panel saves uploaded files.",
+    "settings.uploadDestination_contextual": "Current file's folder",
+    "settings.uploadDestination_project": "Project folder (.pi-web-uploads)",
+    "settings.uploadDestination_temp": "Temporary uploads folder",
+    "files.uploadDestinationFailed": "Could not resolve the upload folder.",
   },
 };

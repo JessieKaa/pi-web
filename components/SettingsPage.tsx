@@ -14,6 +14,7 @@ import {
   Image,
   Info,
   Languages,
+  Upload,
   Layers3,
   MessageSquare,
   Monitor,
@@ -37,6 +38,7 @@ import { sidebarSessionTitle } from "@/lib/codex-sidebar-search";
 import type { ProjectPreference } from "@/lib/project-registry";
 import type { SessionInfo } from "@/lib/types";
 import { parseQueueMode, type QueueMode } from "@/lib/queue-modes";
+import { parseUploadDestination, UPLOAD_DESTINATIONS, type UploadDestination } from "@/lib/upload-preferences";
 import { ModelsConfig } from "./ModelsConfig";
 import { ModelScopePanel } from "./ModelScopePanel";
 import type { ModelsDraftController } from "./models-config/models-config-types";
@@ -102,6 +104,8 @@ interface Props {
   tokenSpeedEnabled: boolean;
   onTokenSpeedToggle: () => void;
   quoteSelectionEnabled: boolean;
+  uploadDestination: UploadDestination;
+  onUploadDestinationChange: (value: UploadDestination) => void;
   onQuoteSelectionChange: (enabled: boolean) => void;
   onClose: () => void;
   onModelsChanged: () => void;
@@ -138,6 +142,8 @@ export function SettingsPage({
   tokenSpeedEnabled,
   onTokenSpeedToggle,
   quoteSelectionEnabled,
+  uploadDestination,
+  onUploadDestinationChange,
   onQuoteSelectionChange,
   onClose,
   onModelsChanged,
@@ -718,6 +724,18 @@ export function SettingsPage({
           <button className="settings-switch" type="button" role="switch" aria-checked={quoteSelectionEnabled} onClick={() => onQuoteSelectionChange(!quoteSelectionEnabled)} title={t("settings.quoteSelection")}>
             <span /><MessageSquare size={15} aria-hidden="true" />
           </button>
+        </section>
+        <section className="settings-form-section">
+          <label className="settings-form-label" htmlFor="settings-upload-destination"><Upload size={16} aria-hidden="true" /><div><strong>{t("settings.uploadDestination")}</strong><span>{t("settings.uploadDestinationDescription")}</span></div></label>
+          <select
+            id="settings-upload-destination"
+            value={uploadDestination}
+            onChange={(event) => onUploadDestinationChange(parseUploadDestination(event.target.value) ?? "contextual")}
+          >
+            {UPLOAD_DESTINATIONS.map((destination) => (
+              <option key={destination} value={destination}>{t(`settings.uploadDestination_${destination}`)}</option>
+            ))}
+          </select>
         </section>
         <section className="settings-form-section">
           <div className="settings-form-label"><Info size={16} aria-hidden="true" /><div><strong>{t("settings.about")}</strong><span>{t("settings.aboutVersion", { web: process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0", pi: process.env.NEXT_PUBLIC_PI_VERSION ?? "0.0.0" })}</span></div></div>

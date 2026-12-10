@@ -29,6 +29,7 @@ import { Route as ApiSteeringSettingsRouteImport } from './routes/api/steering-s
 import { Route as ApiSubagentsRouteImport } from './routes/api/subagents'
 import { Route as ApiTitleGenerationSettingsRouteImport } from './routes/api/title-generation-settings'
 import { Route as ApiUiLocaleRouteImport } from './routes/api/ui-locale'
+import { Route as ApiUploadDirectoryRouteImport } from './routes/api/upload-directory'
 import { Route as ApiWorktreesRouteImport } from './routes/api/worktrees'
 import { Route as ApiAgentIdRouteImport } from './routes/api/agent/$id'
 import { Route as ApiAgentNewRouteImport } from './routes/api/agent/new'
@@ -164,6 +165,11 @@ const ApiTitleGenerationSettingsRoute =
 const ApiUiLocaleRoute = ApiUiLocaleRouteImport.update({
   id: '/api/ui-locale',
   path: '/api/ui-locale',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiUploadDirectoryRoute = ApiUploadDirectoryRouteImport.update({
+  id: '/api/upload-directory',
+  path: '/api/upload-directory',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiWorktreesRoute = ApiWorktreesRouteImport.update({
@@ -366,6 +372,7 @@ export interface FileRoutesByFullPath {
   '/api/subagents': typeof ApiSubagentsRoute
   '/api/title-generation-settings': typeof ApiTitleGenerationSettingsRoute
   '/api/ui-locale': typeof ApiUiLocaleRoute
+  '/api/upload-directory': typeof ApiUploadDirectoryRoute
   '/api/worktrees': typeof ApiWorktreesRoute
   '/api/agent/$id': typeof ApiAgentIdRouteWithChildren
   '/api/agent/new': typeof ApiAgentNewRoute
@@ -423,6 +430,7 @@ export interface FileRoutesByTo {
   '/api/subagents': typeof ApiSubagentsRoute
   '/api/title-generation-settings': typeof ApiTitleGenerationSettingsRoute
   '/api/ui-locale': typeof ApiUiLocaleRoute
+  '/api/upload-directory': typeof ApiUploadDirectoryRoute
   '/api/worktrees': typeof ApiWorktreesRoute
   '/api/agent/$id': typeof ApiAgentIdRouteWithChildren
   '/api/agent/new': typeof ApiAgentNewRoute
@@ -481,6 +489,7 @@ export interface FileRoutesById {
   '/api/subagents': typeof ApiSubagentsRoute
   '/api/title-generation-settings': typeof ApiTitleGenerationSettingsRoute
   '/api/ui-locale': typeof ApiUiLocaleRoute
+  '/api/upload-directory': typeof ApiUploadDirectoryRoute
   '/api/worktrees': typeof ApiWorktreesRoute
   '/api/agent/$id': typeof ApiAgentIdRouteWithChildren
   '/api/agent/new': typeof ApiAgentNewRoute
@@ -540,6 +549,7 @@ export interface FileRouteTypes {
     | '/api/subagents'
     | '/api/title-generation-settings'
     | '/api/ui-locale'
+    | '/api/upload-directory'
     | '/api/worktrees'
     | '/api/agent/$id'
     | '/api/agent/new'
@@ -597,6 +607,7 @@ export interface FileRouteTypes {
     | '/api/subagents'
     | '/api/title-generation-settings'
     | '/api/ui-locale'
+    | '/api/upload-directory'
     | '/api/worktrees'
     | '/api/agent/$id'
     | '/api/agent/new'
@@ -654,6 +665,7 @@ export interface FileRouteTypes {
     | '/api/subagents'
     | '/api/title-generation-settings'
     | '/api/ui-locale'
+    | '/api/upload-directory'
     | '/api/worktrees'
     | '/api/agent/$id'
     | '/api/agent/new'
@@ -712,6 +724,7 @@ export interface RootRouteChildren {
   ApiSubagentsRoute: typeof ApiSubagentsRoute
   ApiTitleGenerationSettingsRoute: typeof ApiTitleGenerationSettingsRoute
   ApiUiLocaleRoute: typeof ApiUiLocaleRoute
+  ApiUploadDirectoryRoute: typeof ApiUploadDirectoryRoute
   ApiWorktreesRoute: typeof ApiWorktreesRoute
   ApiAgentIdRoute: typeof ApiAgentIdRouteWithChildren
   ApiAgentNewRoute: typeof ApiAgentNewRoute
@@ -870,6 +883,13 @@ declare module '@tanstack/react-router' {
       path: '/api/ui-locale'
       fullPath: '/api/ui-locale'
       preLoaderRoute: typeof ApiUiLocaleRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/upload-directory': {
+      id: '/api/upload-directory'
+      path: '/api/upload-directory'
+      fullPath: '/api/upload-directory'
+      preLoaderRoute: typeof ApiUploadDirectoryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/worktrees': {
@@ -1251,6 +1271,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiSubagentsRoute: ApiSubagentsRoute,
   ApiTitleGenerationSettingsRoute: ApiTitleGenerationSettingsRoute,
   ApiUiLocaleRoute: ApiUiLocaleRoute,
+  ApiUploadDirectoryRoute: ApiUploadDirectoryRoute,
   ApiWorktreesRoute: ApiWorktreesRoute,
   ApiAgentIdRoute: ApiAgentIdRouteWithChildren,
   ApiAgentNewRoute: ApiAgentNewRoute,

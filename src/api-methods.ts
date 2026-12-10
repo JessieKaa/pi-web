@@ -63,6 +63,7 @@ export const API_ROUTE_METHODS: Record<string, readonly string[]> = {
   "/api/subagents": ["GET", "PUT"],
   "/api/title-generation-settings": ["GET", "PUT"],
   "/api/ui-locale": ["GET", "PUT"],
+  "/api/upload-directory": ["GET"],
   "/api/worktrees": ["DELETE", "GET", "POST"],
 };
 
