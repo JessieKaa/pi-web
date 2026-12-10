@@ -1,0 +1,118 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useI18n } from "@/hooks/useI18n";
+import { DialogShell } from "./DialogShell";
+
+export interface ProjectGroupTabItem { id: string; name: string }
+export interface ProjectGroupTabsProps {
+  groups: ProjectGroupTabItem[];
+  /** Visible project count per group id; `all` for 全部. */
+  counts: Record<string, number>;
+  /** null = 全部 */
+  activeGroupId: string | null;
+  /** Groups containing a running session (small dot). */
+  runningGroupIds?: ReadonlySet<string>;
+  /** Groups containing an unread session (small dot). */
+  unreadGroupIds?: ReadonlySet<string>;
+  onSelect: (groupId: string | null) => void;
+  onCreate: (name: string) => void;
+  onRename: (groupId: string, name: string) => void;
+  onDelete: (groupId: string) => void;
+  onMove: (groupId: string, direction: "left" | "right") => void;
+  busy?: boolean;
+  maxGroups?: number;
+}
+
+export function ProjectGroupTabs({ groups, counts, activeGroupId, runningGroupIds, unreadGroupIds, onSelect, onCreate, onRename, onDelete, onMove, busy = false, maxGroups = 30 }: ProjectGroupTabsProps): React.ReactElement {
+  const { t } = useI18n();
+  const [focusId, setFocusId] = useState<string | null>(activeGroupId);
+  const [editing, setEditing] = useState<string | null>(null); // empty string means creation
+  const [value, setValue] = useState("");
+  const [deleting, setDeleting] = useState<ProjectGroupTabItem | null>(null);
+  const [menu, setMenu] = useState<{ id: string; left: number; top: number } | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const tabRefs = useRef(new Map<string | null, HTMLDivElement>());
+  const ids = [null, ...groups.map((group) => group.id)];
+  const focused = ids.includes(focusId) ? focusId : null;
+
+  useEffect(() => {
+    if (!menu) return;
+    const outside = (event: MouseEvent) => {
+      if (!menuRef.current?.contains(event.target as Node) && !menuButtonRef.current?.contains(event.target as Node)) setMenu(null);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); setMenu(null); menuButtonRef.current?.focus(); }
+    };
+    const close = () => setMenu(null);
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("keydown", key);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    return () => { document.removeEventListener("mousedown", outside); document.removeEventListener("keydown", key); window.removeEventListener("resize", close); window.removeEventListener("scroll", close, true); };
+  }, [menu]);
+
+  const startRename = (group: ProjectGroupTabItem) => { if (!busy) { setValue(group.name); setEditing(group.id); setMenu(null); } };
+  const finishEdit = () => {
+    const name = value.trim();
+    if (!busy && name && editing !== null) {
+      if (editing === "") onCreate(name); else onRename(editing, name);
+    }
+    setEditing(null);
+  };
+  const input = (label: string) => (
+    <input className="codex-group-tab-rename" autoFocus aria-label={label} placeholder={t("sidebar.groupNamePlaceholder")} value={value} disabled={busy}
+      onChange={(event) => setValue(event.target.value)} onClick={(event) => event.stopPropagation()}
+      onBlur={finishEdit} onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Enter") { event.preventDefault(); finishEdit(); }
+        if (event.key === "Escape") { event.preventDefault(); setEditing(null); }
+      }} />
+  );
+  const selectedMenuGroup = groups.find((group) => group.id === menu?.id);
+  return <>
+    <div className="codex-group-tabs" role="tablist" aria-label={t("sidebar.groupMenu")}>
+      {[{ id: null, name: t("sidebar.groupAll") }, ...groups].map((group, index) => {
+        const id = group.id;
+        const active = activeGroupId === id;
+        return <div key={id ?? "__all"} role="tab" aria-selected={active} tabIndex={focused === id ? 0 : -1} className="codex-group-tab" data-active={active}
+          ref={(node) => { if (node) tabRefs.current.set(id, node); else tabRefs.current.delete(id); }}
+          onFocus={(event) => { if (event.target === event.currentTarget) setFocusId(id); }}
+          onClick={() => { if (editing === null) { setFocusId(id); onSelect(id); } }}
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            let next = index;
+            if (event.key === "ArrowLeft") next = (index + ids.length - 1) % ids.length;
+            else if (event.key === "ArrowRight") next = (index + 1) % ids.length;
+            else if (event.key === "Home") next = 0;
+            else if (event.key === "End") next = ids.length - 1;
+            else if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelect(id); return; }
+            else if (event.key === "F2" && id !== null) { event.preventDefault(); startRename({ id, name: group.name }); return; }
+            else if (event.key === "Delete" && id !== null && !busy) { event.preventDefault(); setDeleting({ id, name: group.name }); return; }
+            else return;
+            event.preventDefault(); setFocusId(ids[next]); tabRefs.current.get(ids[next])?.focus();
+          }}>
+          {id !== null && editing === id ? input(t("sidebar.groupRename")) : <span>{group.name}</span>}
+          <span className="codex-group-tab-count">{counts[id ?? "all"] ?? 0}</span>
+          {id !== null && runningGroupIds?.has(id) && <span className="codex-group-tab-dot" data-kind="running" title={t("sidebar.groupRunning")} aria-label={t("sidebar.groupRunning")} role="img" />}
+          {id !== null && unreadGroupIds?.has(id) && <span className="codex-group-tab-dot" data-kind="unread" title={t("sidebar.groupUnread")} aria-label={t("sidebar.groupUnread")} role="img" />}
+          {id !== null && <button type="button" className="codex-group-tab-menu" aria-label={t("sidebar.groupMenu")} aria-haspopup="menu" aria-expanded={menu?.id === id} tabIndex={active ? 0 : -1} disabled={busy}
+            onClick={(event) => { event.stopPropagation(); const button = event.currentTarget; const rect = button.parentElement!.getBoundingClientRect(); menuButtonRef.current = button; setMenu((current) => current?.id === id ? null : { id, left: Math.max(0, Math.min(rect.left, window.innerWidth - 180)), top: rect.bottom }); }}>⋯</button>}
+        </div>;
+      })}
+      {editing === "" ? input(t("sidebar.groupNew")) : <button type="button" className="codex-group-tab-add" aria-label={t("sidebar.groupNew")} title={groups.length >= maxGroups ? t("sidebar.groupLimit") : t("sidebar.groupNew")} disabled={busy || groups.length >= maxGroups} onClick={() => { setValue(""); setEditing(""); }}>＋</button>}
+    </div>
+    {menu && selectedMenuGroup && createPortal(<div ref={menuRef} className="codex-project-menu codex-project-menu-portal" role="menu" style={{ left: menu.left, top: menu.top }}>
+      <button type="button" role="menuitem" disabled={busy} onClick={() => startRename(selectedMenuGroup)}>{t("sidebar.groupRename")}</button>
+      <button type="button" role="menuitem" disabled={busy || groups[0]?.id === menu.id} onClick={() => { onMove(menu.id, "left"); setMenu(null); }}>{t("sidebar.groupMoveLeft")}</button>
+      <button type="button" role="menuitem" disabled={busy || groups[groups.length - 1]?.id === menu.id} onClick={() => { onMove(menu.id, "right"); setMenu(null); }}>{t("sidebar.groupMoveRight")}</button>
+      <button type="button" role="menuitem" disabled={busy} className="danger" onClick={() => { setDeleting(selectedMenuGroup); setMenu(null); }}>{t("sidebar.groupDelete")}</button>
+    </div>, document.body)}
+    {deleting && <DialogShell size="confirm" title={t("sidebar.groupDelete")} onClose={() => setDeleting(null)} footer={<><button type="button" className="codex-dialog-button" onClick={() => setDeleting(null)}>{t("trust.cancel")}</button><button type="button" className="codex-dialog-button" data-variant="primary" disabled={busy} onClick={() => { onDelete(deleting.id); setDeleting(null); }}>{t("sidebar.groupDelete")}</button></>}>
+      {t("sidebar.groupDeleteConfirm", { name: deleting.name })}
+    </DialogShell>}
+  </>;
+}
