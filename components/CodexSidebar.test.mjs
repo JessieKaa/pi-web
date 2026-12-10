@@ -410,6 +410,18 @@ test("initial running ids establish a baseline without a second inventory reques
   assert.match(sidebar, /if \(previous === null\) \{[\s\S]*?previousRawRunningRef\.current = runningIds;[\s\S]*?return;/);
 });
 
+test("project archive-all menu action is disabled without visible sessions and closes after archiving", () => {
+  assert.match(sidebar, /import \{ sessionIdsToArchive \} from "@\/lib\/sidebar-archive-all"/);
+  assert.match(sidebar, /role="menuitem" disabled=\{project\.sessions\.length === 0\} onClick=\{\(\) => archiveAllSessions\(project\.path\)\}[\s\S]*?sidebar\.archiveAllSessions/);
+  const handler = sidebar.slice(sidebar.indexOf("const archiveAllSessions ="), sidebar.indexOf("const closeQuickSwitcher ="));
+  assert.match(handler, /setArchivedIds\(\(current\) =>/);
+  assert.match(handler, /sessionIdsToArchive\(sessions, projectPath, current\)/);
+  assert.match(handler, /new Set\(\[\.\.\.current, \.\.\.ids\]\)/);
+  assert.match(handler, /setMenuProject\(null\)/);
+  assert.doesNotMatch(handler, /updateProject\(|fetch\(/);
+  assert.match(sidebar, /sidebar\.archiveProject/);
+});
+
 test("settings stays outside the initial AppShell module graph", () => {
   assert.doesNotMatch(shell, /import \{ SettingsPage \} from "\.\/SettingsPage"/);
   assert.match(shell, /lazy\(\(\) => import\("\.\/SettingsPage"\)/);

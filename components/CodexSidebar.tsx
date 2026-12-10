@@ -16,6 +16,7 @@ import { Archive, ArrowDown, ArrowUp, ChevronRight, Ellipsis, Folder, FolderPlus
 import { useI18n } from "@/hooks/useI18n";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import { readArchivedSessionIds, writeArchivedSessionIds } from "@/lib/archived-sessions";
+import { sessionIdsToArchive } from "@/lib/sidebar-archive-all";
 import { fetchJsonCached } from "@/lib/api-cache";
 import { readStarredSessionIds, writeStarredSessionIds } from "@/lib/starred-sessions";
 import { filterProjectSessions, matchesSidebarQuery, sidebarProjectName, sidebarSessionTitle } from "@/lib/codex-sidebar-search";
@@ -536,6 +537,14 @@ export function CodexSidebar({
       return next;
     });
   }, []);
+
+  const archiveAllSessions = useCallback((projectPath: string) => {
+    setArchivedIds((current) => {
+      const ids = sessionIdsToArchive(sessions, projectPath, current);
+      return ids.length ? new Set([...current, ...ids]) : current;
+    });
+    setMenuProject(null);
+  }, [sessions]);
 
   const closeQuickSwitcher = useCallback(() => {
     quickDialogRef.current?.close();
@@ -1098,7 +1107,7 @@ export function CodexSidebar({
                     : {
                         path: project.path,
                         left: Math.max(8, Math.min(window.innerWidth - 180, event.clientX)),
-                        top: Math.max(8, Math.min(window.innerHeight - 202, event.clientY)),
+                        top: Math.max(8, Math.min(window.innerHeight - 231, event.clientY)),
                       });
                 }}
               >
@@ -1170,7 +1179,7 @@ export function CodexSidebar({
                         : {
                             path: project.path,
                             left: Math.max(8, Math.min(window.innerWidth - 180, rect.right - 172)),
-                            top: Math.max(8, Math.min(window.innerHeight - 202, rect.bottom + 2)),
+                            top: Math.max(8, Math.min(window.innerHeight - 231, rect.bottom + 2)),
                           });
                     }}>
                       <Ellipsis size={15} aria-hidden="true" />
@@ -1348,6 +1357,7 @@ export function CodexSidebar({
             <button type="button" role="menuitem" onClick={() => { moveProject(project.path, -1); setMenuProject(null); }}><ArrowUp size={14} aria-hidden="true" />{t("sidebar.moveUp")}</button>
             <button type="button" role="menuitem" onClick={() => { moveProject(project.path, 1); setMenuProject(null); }}><ArrowDown size={14} aria-hidden="true" />{t("sidebar.moveDown")}</button>
             <button type="button" role="menuitem" onClick={() => { setRenameValue(project.name ?? projectName(project.path)); setRenamingProject(project.path); setMenuProject(null); }}><Pencil size={14} aria-hidden="true" />{t("sidebar.renameProject")}</button>
+            <button type="button" role="menuitem" disabled={project.sessions.length === 0} onClick={() => archiveAllSessions(project.path)}><Archive size={14} aria-hidden="true" />{t("sidebar.archiveAllSessions")}</button>
             <button type="button" role="menuitem" onClick={() => { updateProject(project.path, { archived: true }); setMenuProject(null); }}><Archive size={14} aria-hidden="true" />{t("sidebar.archiveProject")}</button>
             <button type="button" role="menuitem" className="danger" onClick={() => { updateProject(project.path, { removed: true }); setMenuProject(null); }}><Trash2 size={14} aria-hidden="true" />{t("sidebar.removeProject")}</button>
           </div>

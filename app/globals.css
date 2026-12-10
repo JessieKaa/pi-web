@@ -1376,7 +1376,8 @@ html.dark .codex-project-unread { color: #67e8f9; }
   font-size: var(--text-ui);
   cursor: pointer;
 }
-.codex-project-menu button:hover { background: var(--bg-hover); }
+.codex-project-menu button:hover:not(:disabled) { background: var(--bg-hover); }
+.codex-project-menu button:disabled { opacity: .5; cursor: not-allowed; }
 .codex-project-menu button.danger { color: var(--error); }
 html.dark .codex-project-menu button.danger { color: var(--error); }
 .codex-project-sessions { padding: 1px 0 3px 20px; }
