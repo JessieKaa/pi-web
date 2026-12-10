@@ -851,5 +851,11 @@ export const zhCNLocale: LocalePlugin = {
     "mcp.openLogin": "打开登录链接",
     "mcp.loadFailed": "无法加载 MCP 配置",
     "mcp.saveFailed": "无法保存 MCP 配置",
+
+    // samplingParams
+    "models.samplingParams": "采样参数（JSON）",
+    "models.samplingParamsHelp": "扁平的请求参数，例如 {\"service_tier\":\"priority\"}。留空可移除。先应用到草稿，再点击保存以写入配置。",
+    "models.samplingParamsInvalid": "请输入 JSON 对象，键不能为空，值只能是字符串、有限数字或布尔值。",
+    "models.samplingParamsApply": "应用采样参数",
   },
 };

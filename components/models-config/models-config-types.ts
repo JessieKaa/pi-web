@@ -45,6 +45,7 @@ export interface ModelEntry {
   };
   contextWindow?: number;
   maxTokens?: number;
+  samplingParams?: Record<string, unknown>;
   cost?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; tiers?: unknown };
   headers?: Record<string, string>;
   compat?: Record<string, unknown>;

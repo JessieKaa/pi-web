@@ -851,5 +851,11 @@ export const enLocale: LocalePlugin = {
     "mcp.openLogin": "Open sign-in link",
     "mcp.loadFailed": "Could not load MCP config",
     "mcp.saveFailed": "Could not save MCP config",
+
+    // samplingParams
+    "models.samplingParams": "Sampling parameters (JSON)",
+    "models.samplingParamsHelp": "Flat request parameters, e.g. {\"service_tier\":\"priority\"}. Leave blank to remove. Apply to the draft, then Save to persist.",
+    "models.samplingParamsInvalid": "Enter a JSON object with non-empty keys and only string, finite number, or boolean values.",
+    "models.samplingParamsApply": "Apply sampling parameters",
   },
 };
