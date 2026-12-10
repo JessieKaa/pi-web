@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, unlinkSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -10,6 +10,9 @@ export type { SessionFlags } from "./session-flags-core";
 export type { ProjectGroup, ProjectGroups } from "./project-groups";
 export interface UiState { version: 1; sessionFlags: SessionFlags; projectGroups: ProjectGroups }
 export function getUiStatePath(agentDir = getAgentDir()): string { return join(agentDir, "pi-web-ui-state.json"); }
+/** Rotating copies of the store, so a bad write can always be undone. */
+export function getUiStateBackupDir(agentDir = getAgentDir()): string { return join(agentDir, "pi-web-backups"); }
+const MAX_UI_STATE_BACKUPS = 20;
 export function normalizeUiState(value: unknown): UiState {
   const record = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
   return { version: 1, sessionFlags: normalizeSessionFlags(record.sessionFlags), projectGroups: normalizeProjectGroups(record.projectGroups) };
@@ -101,8 +104,33 @@ export function readUiState(uiStatePath = getUiStatePath()): UiState {
     return normalizeUiState({});
   }
 }
+/**
+ * Keep the previous contents before replacing the store. A mistaken write (a
+ * test script clearing groups, a bad migration) is then a copy away from undo
+ * instead of unrecoverable.
+ */
+function backUpUiState(uiStatePath: string, previous: string): void {
+  try {
+    const dir = getUiStateBackupDir(dirname(uiStatePath));
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // Rapid successive writes land in the same millisecond, so the name needs a
+    // unique suffix or a backup would overwrite the one before it.
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    writePrivateFileAtomicSync(join(dir, `ui-state-${stamp}-${randomUUID().slice(0, 8)}.json`), previous);
+    const kept = readdirSync(dir).filter((name) => name.startsWith("ui-state-")).sort();
+    for (const name of kept.slice(0, Math.max(0, kept.length - MAX_UI_STATE_BACKUPS))) {
+      try { unlinkSync(join(dir, name)); } catch { /* ignore */ }
+    }
+  } catch {
+    // Backups must never make a legitimate write fail.
+  }
+}
+
 export function writeUiState(state: unknown, uiStatePath = getUiStatePath()): UiState {
   const normalized = normalizeUiState(state);
+  let previous: string | null = null;
+  try { previous = readFileSync(uiStatePath, "utf8"); } catch { /* first write */ }
+  if (previous !== null && previous !== JSON.stringify(normalized, null, 2)) backUpUiState(uiStatePath, previous);
   mkdirSync(dirname(uiStatePath), { recursive: true, mode: 0o700 });
   writePrivateFileAtomicSync(uiStatePath, JSON.stringify(normalized, null, 2));
   return normalized;
