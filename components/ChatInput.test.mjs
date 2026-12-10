@@ -608,16 +608,29 @@ test("reference chips survive draft storage, rekeying and composer remounts", ()
   clearDraft(nextKey);
 });
 
-test("attach menu, pickers and uploads share the intake contracts", async () => {
+test("one picker routes every file through the intake split", async () => {
   const source = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
-  assert.match(source, /onClick=\{\(\) => setAttachMenuOpen\(\(open\) => !open\)\}/);
-  assert.match(source, /t\("chat.attachImage"\)/);
-  assert.match(source, /t\("chat.attachFile"\)/);
-  assert.match(source, /ref=\{fileInputRef\}[\s\S]*?accept="image\/\*"/);
-  assert.match(source, /ref=\{uploadInputRef\} type="file" multiple hidden/);
+  // No menu: clicking 附加 opens the single picker, and the split is internal.
+  assert.match(source, /onClick=\{\(\) => fileInputRef\.current\?\.click\(\)\}/);
+  assert.doesNotMatch(source, /attachment-menu|attachMenuOpen/);
+  assert.match(source, /ref=\{fileInputRef\}[\s\S]*?multiple[\s\S]*?processAttachments\(files\)/);
+  // The picker must not pre-filter by MIME; the split happens after the pick.
+  const input = source.slice(source.indexOf("ref={fileInputRef}"), source.indexOf("/>", source.indexOf("ref={fileInputRef}")));
+  assert.doesNotMatch(input, /accept=/);
   assert.match(source, /partitionAttachments\(files, \{ maxBytes: MAX_ATTACHMENT_FILE_BYTES \}\)/);
+  assert.match(source, /if \(images\.length\) void processImageFiles\(images\)/);
   assert.match(source, /confirmReplace:/);
-  assert.match(source, /if \(!result.uploaded.length \|\| startingDraft !== draftKeyRef.current \|\| startingEpoch !== uploadEpochRef.current\) return/);
+});
+
+test("an upload in flight shows progress on the button and in a status row", async () => {
+  const source = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  assert.match(source, /const \[uploadingCount, setUploadingCount\] = useState\(0\)/);
+  assert.match(source, /setUploadingCount\(uploads\.length\)/);
+  assert.match(source, /finally \{ uploadBusyRef\.current = false; setUploadingCount\(0\); \}/);
+  assert.match(source, /aria-busy=\{uploadingCount > 0\}/);
+  assert.match(source, /uploadingCount > 0 \? <LoaderCircle className="attachment-spinner"/);
+  assert.match(source, /className="attachment-progress" role="status" aria-live="polite"/);
+  assert.match(source, /t\("chat\.uploadingAttachments", \{ count: uploadingCount \}\)/);
 });
 
 test("uploaded files become chips and are @-referenced only when sent", async () => {

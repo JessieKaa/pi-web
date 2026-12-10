@@ -443,9 +443,6 @@ export const enLocale: LocalePlugin = {
     "chat.homeSkill": "/skill:{skill}",
     "chat.jumpToBottom": "Jump to latest",
     "chat.attach": "Attach",
-    "chat.attachImage": "Image (send to model)",
-    "chat.attachFile": "File (upload and @ reference)",
-    "chat.attachFileHint": "Up to 50 MB per file",
     "chat.uploadedFiles": "Uploaded {count} files",
     "chat.undoUpload": "Undo",
     "chat.uploadRejected": "Could not attach:",
@@ -960,5 +957,8 @@ export const enLocale: LocalePlugin = {
 
     // attached file chips
     "chat.removeAttachment": "Remove attachment: {name}",
+
+    // attachment upload progress
+    "chat.uploadingAttachments": "Uploading {count} file(s)…",
   },
 };

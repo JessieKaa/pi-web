@@ -782,10 +782,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const thinkingMenuRef = useRef<HTMLDivElement>(null);
   const historyMenuRef = useRef<HTMLDivElement>(null);
+  // One picker for every kind: images go inline, everything else is uploaded and
+  // referenced with @. The split happens in `processAttachments`.
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const uploadInputRef = useRef<HTMLInputElement>(null);
-  const attachMenuRef = useRef<HTMLDivElement>(null);
-  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [uploadingCount, setUploadingCount] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   // Undo metadata is deliberately not persisted in draft-store: it is transient,
   // and a restored draft must never offer to delete an old upload.
@@ -1051,17 +1051,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     setConfirmation(null);
   }, []);
   useEffect(() => () => { confirmationRef.current?.resolve(false); }, []);
-  useEffect(() => {
-    if (!attachMenuOpen) return;
-    const close = (event: MouseEvent) => {
-      if (!attachMenuRef.current?.contains(event.target as Node)) setAttachMenuOpen(false);
-    };
-    const escape = (event: globalThis.KeyboardEvent) => { if (event.key === "Escape") setAttachMenuOpen(false); };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", escape);
-    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", escape); };
-  }, [attachMenuOpen]);
-
   const processAttachments = useCallback((files: File[]) => {
     if (compact || !files.length) return;
     const { images, uploads, rejected } = partitionAttachments(files, { maxBytes: MAX_ATTACHMENT_FILE_BYTES });
@@ -1071,6 +1060,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (uploadBusyRef.current) { setUploadError(t("files.uploadInProgress")); return; }
     if (!cwd) { setUploadError(t("chat.uploadTarget")); return; }
     uploadBusyRef.current = true;
+    setUploadingCount(uploads.length);
     const startingDraft = draftKeyRef.current;
     const startingEpoch = uploadEpochRef.current;
     void (async () => {
@@ -1106,7 +1096,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         });
       } catch (error) {
         setUploadError(error instanceof Error ? error.message : String(error));
-      } finally { uploadBusyRef.current = false; }
+      } finally { uploadBusyRef.current = false; setUploadingCount(0); }
     })();
   }, [compact, cwd, processImageFiles, t]);
 
@@ -2037,20 +2027,14 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
         multiple
         style={{ display: "none" }}
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
-          processImageFiles(files);
           e.target.value = "";
+          processAttachments(files);
         }}
       />
-      <input ref={uploadInputRef} type="file" multiple hidden onChange={(e) => {
-        const files = Array.from(e.currentTarget.files ?? []);
-        e.currentTarget.value = "";
-        processAttachments(files);
-      }} />
       {confirmation && <DialogShell size="confirm" title={t("files.uploadReplaceTitle")} onClose={() => resolveConfirmation(false)} backdropDismissible={false} footer={<>
         <button type="button" className="codex-dialog-button" onClick={() => resolveConfirmation(false)}>{t("files.uploadCancel")}</button>
         <button type="button" className="codex-dialog-button" data-variant="primary" onClick={() => resolveConfirmation(true)}>{t("files.uploadReplace")}</button>
@@ -2061,6 +2045,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       </DialogShell>}
       <div style={{ maxWidth: isMobile ? undefined : 780, margin: "0 auto" }}>
         {uploadError && <div className="compaction-feedback is-error" role="alert">{uploadError}</div>}
+        {uploadingCount > 0 && (
+          <div className="attachment-progress" role="status" aria-live="polite">
+            <LoaderCircle className="attachment-spinner" size={12} strokeWidth={2} aria-hidden="true" />
+            <span>{t("chat.uploadingAttachments", { count: uploadingCount })}</span>
+          </div>
+        )}
         {attachedFiles.length > 0 && (
           <div data-attachment-chips="" style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
             {attachedFiles.map((file) => (
@@ -2650,20 +2640,19 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           alignItems: "center",
           gap: 4,
         }}>
-          <div className="attachment-menu-anchor" ref={attachMenuRef}>
           <button
             type="button"
             className="composer-icon-hit"
-            onClick={() => setAttachMenuOpen((open) => !open)}
+            onClick={() => fileInputRef.current?.click()}
             title={t("chat.attach")}
             aria-label={t("chat.attach")}
-            aria-expanded={attachMenuOpen}
+            aria-busy={uploadingCount > 0}
             style={{
               flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
               width: 28, height: 28, padding: 0,
               background: "none", border: "none",
               borderRadius: 999,
-              color: attachedImages.length ? "var(--text)" : "var(--text-dim)",
+              color: attachedImages.length || attachedFiles.length ? "var(--text)" : "var(--text-dim)",
               cursor: "pointer",
               transition: "background 0.12s, color 0.12s",
             }}
@@ -2673,16 +2662,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             }}
             onMouseLeave={(e) => {
               e.currentTarget.style.background = "none";
-              e.currentTarget.style.color = attachedImages.length ? "var(--text)" : "var(--text-dim)";
+              e.currentTarget.style.color = attachedImages.length || attachedFiles.length ? "var(--text)" : "var(--text-dim)";
             }}
           >
-            <Plus size={16} strokeWidth={1.8} aria-hidden="true" />
+            {uploadingCount > 0 ? <LoaderCircle className="attachment-spinner" size={15} strokeWidth={2} aria-hidden="true" /> : <Plus size={16} strokeWidth={1.8} aria-hidden="true" />}
           </button>
-          {attachMenuOpen && <div className="composer-menu attachment-menu">
-            <button type="button" onClick={() => { setAttachMenuOpen(false); fileInputRef.current?.click(); }}>{t("chat.attachImage")}</button>
-            <button type="button" onClick={() => { setAttachMenuOpen(false); uploadInputRef.current?.click(); }}>{t("chat.attachFile")} <span>{t("chat.attachFileHint")}</span></button>
-          </div>}
-          </div>
 
           {/* Middle cell: access preset + model share one grid cell on mobile so
               the right group stays in column three instead of wrapping to row two. */}

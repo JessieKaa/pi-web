@@ -443,9 +443,6 @@ export const zhCNLocale: LocalePlugin = {
     "chat.homeSkill": "/skill:{skill}",
     "chat.jumpToBottom": "回到底部",
     "chat.attach": "附加",
-    "chat.attachImage": "图片（发送给模型）",
-    "chat.attachFile": "文件（上传并 @ 引用）",
-    "chat.attachFileHint": "每个文件最多 50 MB",
     "chat.uploadedFiles": "已上传 {count} 个文件",
     "chat.undoUpload": "撤销",
     "chat.uploadRejected": "无法附加：",
@@ -960,5 +957,8 @@ export const zhCNLocale: LocalePlugin = {
 
     // attached file chips
     "chat.removeAttachment": "移除附件：{name}",
+
+    // attachment upload progress
+    "chat.uploadingAttachments": "正在上传 {count} 个文件…",
   },
 };

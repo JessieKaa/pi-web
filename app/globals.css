@@ -736,13 +736,19 @@ html.keyboard-open .extension-status-shelf {
   background: var(--bg);
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.12);
 }
-.attachment-menu-anchor { position: relative; flex-shrink: 0; }
-.attachment-menu { left: 0; min-width: 240px; background: var(--bg-panel); }
-.attachment-menu button { display: block; width: 100%; padding: 9px 12px; text-align: left; border: 0; background: transparent; color: var(--text-dim); cursor: pointer; }
-.attachment-menu button:hover, .attachment-menu button:focus-visible { color: var(--accent); }
-.attachment-menu button span { display: block; font-size: var(--text-meta); }
 /* Uploaded-file chips sit with the `#` reference chips: same shape, same X. */
 [data-attachment-chips] > span { background: var(--bg-panel); }
+
+/* Upload feedback: the attach button spins and a status row names the count. */
+.attachment-spinner { animation: spin 0.9s linear infinite; }
+.attachment-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  color: var(--text-dim);
+  font-size: var(--text-meta);
+}
 @media (max-width: 640px) {
   .composer-icon-hit::after {
     position: absolute;
