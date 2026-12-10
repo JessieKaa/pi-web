@@ -25,11 +25,11 @@ test("uploads use multipart files and encode the destination at the API boundary
   assert.match(button, /joinFilePath\(targetDirectory, name\)/);
 });
 
-test("409 requires styled confirmation before retrying replace and excludes nonReplaceable files", () => {
+test("409 requires styled confirmation before retrying overwrite and excludes nonReplaceable files", () => {
   assert.match(button, /await post\(files, "error"\)[\s\S]*response\.status === 409/);
   assert.match(button, /await new Promise<boolean>[\s\S]*if \(!replace\) return/);
   assert.match(button, /new Set\(nonReplaceable\)[\s\S]*files\.filter\(\(file\) => !blocked\.has\(file\.name\)\)/);
-  assert.match(button, /replaceableFiles\.length === 0[\s\S]*post\(replaceableFiles, "replace"\)/);
+  assert.match(button, /replaceableFiles\.length === 0[\s\S]*post\(replaceableFiles, "overwrite"\)/);
   assert.match(button, /<DialogShell\s+size="confirm"/);
   assert.match(button, /backdropDismissible=\{false\}/);
   assert.match(button, /onClose=\{\(\) => resolveConfirmation\(false\)\}/);

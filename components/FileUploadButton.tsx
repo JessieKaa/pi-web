@@ -60,7 +60,7 @@ export const FileUploadButton = forwardRef<FileUploadButtonHandle, FileUploadBut
     const targetDirectory = directory;
     const reports: string[] = [];
 
-    async function post(selectedFiles: File[], conflict: "error" | "replace") {
+    async function post(selectedFiles: File[], conflict: "error" | "overwrite") {
       const formData = new FormData();
       for (const file of selectedFiles) formData.append("files", file);
       const response = await fetch(`/api/files/${encodeFilePathForApi(targetDirectory)}?type=upload&conflict=${conflict}`, {
@@ -93,7 +93,7 @@ export const FileUploadButton = forwardRef<FileUploadButtonHandle, FileUploadBut
         const blocked = new Set(nonReplaceable);
         const replaceableFiles = files.filter((file) => !blocked.has(file.name));
         if (replaceableFiles.length === 0) return;
-        result = await post(replaceableFiles, "replace");
+        result = await post(replaceableFiles, "overwrite");
       }
       if (!result.response.ok) throw new Error(result.data.error || t("files.uploadFailed"));
       for (const item of result.data.errors ?? []) reports.push(`${item.name}: ${item.error}`);
