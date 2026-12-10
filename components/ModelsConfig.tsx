@@ -6,6 +6,7 @@ import { useIsMobile } from "@/hooks/useIsMobile";
 import { useI18n } from "@/hooks/useI18n";
 import type { ModelCatalogPreset, ModelCatalogRecommendation } from "@/lib/model-catalog";
 import type { DiscoveredModel } from "@/lib/model-discovery";
+import { formatSamplingParams, parseSamplingParamsDraft } from "@/lib/model-sampling-params";
 import {
   hasModelCostDraftValue,
   modelCostToDraft,
@@ -774,6 +775,24 @@ function ModelDetail({
   const [costDraft, setCostDraft] = useState<ModelCostDraft>(() => modelCostToDraft(model.cost));
   const costDraftRef = useRef(costDraft);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const samplingParamsText = formatSamplingParams(model.samplingParams);
+  const [samplingParamsDraft, setSamplingParamsDraft] = useState(samplingParamsText);
+  const samplingParamsResult = useMemo(() => parseSamplingParamsDraft(samplingParamsDraft), [samplingParamsDraft]);
+  const samplingParamsChanged = samplingParamsResult.ok
+    && formatSamplingParams(samplingParamsResult.value) !== samplingParamsText;
+
+  useEffect(() => {
+    setSamplingParamsDraft(samplingParamsText);
+  }, [samplingParamsText]);
+
+  const applySamplingParams = () => {
+    if (!samplingParamsResult.ok || !samplingParamsChanged) return;
+    const { value } = samplingParamsResult;
+    const nextModel = { ...model, samplingParams: value };
+    if (value === undefined) delete nextModel.samplingParams;
+    onChange(nextModel);
+    setSamplingParamsDraft(formatSamplingParams(value));
+  };
   const catalogRequestIdRef = useRef(0);
   const catalogUndoRef = useRef<ModelEntry | null>(null);
   const costTemplateRef = useRef(model.cost);
@@ -1176,6 +1195,40 @@ function ModelDetail({
 
         {advancedOpen && (
           <div id="model-advanced-settings" style={{ display: "flex", flexDirection: "column", gap: 14, padding: "4px 0 16px" }}>
+            <Field label={t("models.samplingParams")}>
+              <textarea
+                aria-label={t("models.samplingParams")}
+                aria-describedby="model-sampling-params-help model-sampling-params-error"
+                aria-invalid={!samplingParamsResult.ok}
+                value={samplingParamsDraft}
+                onChange={(event) => setSamplingParamsDraft(event.target.value)}
+                rows={5}
+                placeholder={'{ "service_tier": "priority" }'}
+                spellCheck={false}
+                autoComplete="off"
+                style={{ ...inputStyle, fontFamily: "var(--font-mono)", resize: "vertical" }}
+              />
+              <span id="model-sampling-params-help" style={{ fontSize: "var(--text-meta)", color: "var(--text-dim)" }}>
+                {t("models.samplingParamsHelp")}
+              </span>
+              <span id="model-sampling-params-error" aria-live="polite" style={{ fontSize: "var(--text-meta)", color: "var(--error)" }}>
+                {!samplingParamsResult.ok && t("models.samplingParamsInvalid")}
+              </span>
+              <button
+                type="button"
+                onClick={applySamplingParams}
+                disabled={!samplingParamsChanged}
+                style={{
+                  alignSelf: "flex-start", height: 28, padding: "0 10px", border: "1px solid var(--border)", borderRadius: 5,
+                  background: "var(--bg-panel)", fontSize: "var(--text-meta)",
+                  color: samplingParamsChanged ? "var(--text-muted)" : "var(--text-dim)",
+                  cursor: samplingParamsChanged ? "pointer" : "not-allowed",
+                }}
+              >
+                {t("models.samplingParamsApply")}
+              </button>
+            </Field>
+
             <Field label={t("models.apiOverride")}>
               <Select value={model.api ?? ""} onChange={(v) => set("api", v || undefined)} options={API_OPTIONS} />
             </Field>

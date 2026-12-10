@@ -49,6 +49,26 @@ test("custom model config exposes model headers and supportsDeveloperRole compat
   assert.match(source, /setCompatBool\(model, "supportsDeveloperRole", v\)/);
 });
 
+test("model sampling parameters stay a validated local draft until explicitly applied", () => {
+  const modelDetail = source.slice(
+    source.indexOf("function ModelDetail"),
+    source.indexOf("// ── OAuth detail"),
+  );
+  assert.match(modelDetail, /formatSamplingParams\(model\.samplingParams\)/);
+  assert.match(modelDetail, /parseSamplingParamsDraft\(samplingParamsDraft\)/);
+  assert.match(modelDetail, /<textarea[\s\S]*?value=\{samplingParamsDraft\}/);
+  assert.match(modelDetail, /onChange=\{\(event\) => setSamplingParamsDraft\(event\.target\.value\)\}/);
+  assert.match(modelDetail, /!samplingParamsResult\.ok && t\("models\.samplingParamsInvalid"\)/);
+  assert.match(modelDetail, /disabled=\{!samplingParamsChanged\}/);
+  assert.match(modelDetail, /onClick=\{applySamplingParams\}/);
+  assert.match(modelDetail, /if \(!samplingParamsResult\.ok \|\| !samplingParamsChanged\) return/);
+  assert.match(modelDetail, /const nextModel = \{ \.\.\.model, samplingParams: value \}/);
+  assert.match(modelDetail, /if \(value === undefined\) delete nextModel\.samplingParams/);
+  assert.match(modelDetail, /onChange\(nextModel\)/);
+  assert.match(modelDetail, /setSamplingParamsDraft\(samplingParamsText\)/);
+  assert.ok(modelDetail.indexOf("<textarea") > modelDetail.indexOf("{advancedOpen &&"));
+});
+
 test("disabling the developer role writes an explicit false override", () => {
   assert.deepEqual(
     setCompatBool({ compat: { supportsStore: true } }, "supportsDeveloperRole", false),
