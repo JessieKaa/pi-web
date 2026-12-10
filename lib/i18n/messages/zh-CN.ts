@@ -876,5 +876,19 @@ export const zhCNLocale: LocalePlugin = {
     "plantuml.error": "图表渲染失败",
     "plantuml.retry": "重试",
     "plantuml.diagram": "PlantUML 图表",
+
+    // 文件面板上传（仅查看和上传）。
+    "files.upload": "上传文件",
+    "files.uploadInProgress": "正在上传…",
+    "files.uploadDrop": "拖放非图片文件以上传",
+    "files.uploadFailed": "无法上传文件。",
+    "files.uploadFileLimit": "每个上传文件不能超过 25MB。",
+    "files.uploadTotalLimit": "上传文件总大小不能超过 100MB。",
+    "files.uploadReplaceTitle": "替换现有文件？",
+    "files.uploadReplaceBody": "这些名称已存在。是否替换现有文件并上传其余文件？目录和符号链接将被跳过。",
+    "files.uploadReplace": "替换并上传",
+    "files.uploadCancel": "取消",
+    "files.uploadNonReplaceable": "无法替换目录或符号链接，已跳过：",
+    "files.uploadSkipped": "已跳过：",
   },
 };

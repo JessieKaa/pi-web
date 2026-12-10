@@ -876,5 +876,19 @@ export const enLocale: LocalePlugin = {
     "plantuml.error": "Diagram failed to render",
     "plantuml.retry": "Retry",
     "plantuml.diagram": "PlantUML diagram",
+
+    // File panel uploads (view + upload only).
+    "files.upload": "Upload files",
+    "files.uploadInProgress": "Uploading…",
+    "files.uploadDrop": "Drop non-image files to upload",
+    "files.uploadFailed": "Could not upload files.",
+    "files.uploadFileLimit": "Each upload must be 25MB or smaller.",
+    "files.uploadTotalLimit": "Uploads must total 100MB or less.",
+    "files.uploadReplaceTitle": "Replace existing files?",
+    "files.uploadReplaceBody": "These names already exist. Replace the existing files and upload the remaining files? Directories and symbolic links will be skipped.",
+    "files.uploadReplace": "Replace and upload",
+    "files.uploadCancel": "Cancel",
+    "files.uploadNonReplaceable": "Cannot replace directories or symbolic links; skipped:",
+    "files.uploadSkipped": "Skipped:",
   },
 };

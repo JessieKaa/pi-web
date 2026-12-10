@@ -43,6 +43,8 @@ const SettingsPage = lazy(() => import("./SettingsPage").then((module) => ({
 import { ProjectTrustDialog } from "./ProjectTrustDialog";
 import { BranchNavigator } from "./BranchNavigator";
 import { CopyWorkingDirectoryButton } from "./CopyWorkingDirectoryButton";
+import { FileUploadButton, type FileUploadButtonHandle } from "./FileUploadButton";
+import { uploadDirectoryFor } from "@/lib/file-upload-target";
 import { useTheme } from "@/hooks/useTheme";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { useI18n } from "@/hooks/useI18n";
@@ -167,6 +169,9 @@ export function AppShell() {
   const [projectTrustError, setProjectTrustError] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => !initialNavigation.sidebarCollapsed);
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
+  const fileUploadRef = useRef<FileUploadButtonHandle>(null);
+  const [fileUploadError, setFileUploadError] = useState<string | null>(null);
+  const [fileDragOver, setFileDragOver] = useState(false);
   const [mobileToolbarMoreOpen, setMobileToolbarMoreOpen] = useState(false);
   const [mobileToolbarOverflow, setMobileToolbarOverflow] = useState(true);
   const mobileToolbarOverflowRef = useRef(true);
@@ -1150,6 +1155,12 @@ export function AppShell() {
     handleOpenFile(filePath, getFileName(filePath), { sourceSessionId: selectedSession?.id ?? null });
   }, [handleOpenFile, selectedSession?.id]);
 
+  const handleFilesUploaded = useCallback((paths: string[]) => {
+    setFileUploadError(null);
+    setExplorerRefreshKey((key) => key + 1);
+    if (paths[0]) handleOpenLinkedFile(paths[0]);
+  }, [handleOpenLinkedFile]);
+
   const handleCloseFileTab = useCallback((tabId: string) => {
     setFileTabs((prev) => {
       const next = prev.filter((t) => t.id !== tabId);
@@ -1231,6 +1242,45 @@ export function AppShell() {
   }, [projectTrustBusy, projectTrustCwd]);
 
   const activeFileTab = fileTabs.find((tab) => tab.id === activeFileTabId) ?? null;
+  const uploadDirectory = uploadDirectoryFor(activeFileTab?.filePath, activeCwd);
+
+  function isFileDropInput(target: EventTarget | null) {
+    return target instanceof Element && Boolean(target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])'));
+  }
+
+  function canDropPanelFiles(event: React.DragEvent) {
+    return rightPanelOpen && Boolean(uploadDirectory) && !isFileDropInput(event.target)
+      && Array.from(event.dataTransfer.items).some((item) => item.kind === "file" && !item.type.startsWith("image/"));
+  }
+
+  function handleFileDragOver(event: React.DragEvent) {
+    if (!canDropPanelFiles(event)) {
+      setFileDragOver(false);
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = "copy";
+    setFileDragOver(true);
+  }
+
+  function handleFileDragLeave(event: React.DragEvent) {
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+    setFileDragOver(false);
+  }
+
+  function handleFileDrop(event: React.DragEvent) {
+    setFileDragOver(false);
+    if (!uploadDirectory || isFileDropInput(event.target)) return;
+    const files = Array.from(event.dataTransfer.files).filter((file) =>
+      !file.type.startsWith("image/") && !/\.(?:avif|bmp|gif|heic|heif|ico|jpe?g|png|svg|tiff?|webp)$/i.test(file.name),
+    );
+    if (files.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setFileUploadError(null);
+    void fileUploadRef.current?.uploadFiles(files);
+  }
   const activeCwdName = activeCwd ? getFileName(activeCwd) || activeCwd : null;
   const windowTitle = activeCwdName ? `${activeCwdName} - Pi Web` : "Pi Web";
   const subagentCount = subagents.data ? countSubagentNodes(subagents.data.nodes) : 0;
@@ -2405,6 +2455,10 @@ export function AppShell() {
       <div
         ref={rightPanelResizer.panelRef}
         id="file-panel"
+        onDragEnter={handleFileDragOver}
+        onDragOver={handleFileDragOver}
+        onDragLeave={handleFileDragLeave}
+        onDrop={handleFileDrop}
         className={`right-panel-container${rightPanelOpen ? " right-panel-open" : " right-panel-closed"}${rightPanelResizer.isResizing ? " right-panel-resizing" : ""}`}
         style={{
           "--right-panel-width": `${rightPanelResizer.width}px`,
@@ -2432,6 +2486,13 @@ export function AppShell() {
               onCloseTab={handleCloseFileTab}
             />
           </div>
+          <FileUploadButton
+            ref={fileUploadRef}
+            directory={uploadDirectory ?? ""}
+            disabled={!uploadDirectory}
+            onUploaded={handleFilesUploaded}
+            onError={setFileUploadError}
+          />
           <button
             type="button"
             onClick={() => setRightPanelOpen(false)}
@@ -2452,8 +2513,18 @@ export function AppShell() {
           </button>
         </div>
 
+        {fileUploadError && (
+          <div role="alert" style={{ padding: "8px 12px", color: "var(--error)", whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 120, overflow: "auto", flexShrink: 0 }}>
+            {fileUploadError}
+          </div>
+        )}
         {/* Only the active viewer is mounted. Lightweight per-tab state is restored on activation. */}
-        <div style={{ flex: 1, overflow: "hidden", paddingBottom: "env(safe-area-inset-bottom)" }}>
+        <div style={{ position: "relative", flex: 1, overflow: "hidden", paddingBottom: "env(safe-area-inset-bottom)" }}>
+          {fileDragOver && (
+            <div role="status" style={{ position: "absolute", inset: 8, zIndex: 10, pointerEvents: "none", display: "flex", alignItems: "center", justifyContent: "center", border: "2px dashed var(--accent)", borderRadius: 8, background: "var(--bg-panel)", color: "var(--accent)", opacity: 0.95 }}>
+              {translate("files.uploadDrop")}
+            </div>
+          )}
           {activeFileTab?.filePath ? (
             <Suspense fallback={null}>
             <FileViewer
