@@ -13,3 +13,15 @@ export function removeModelIndexes<T>(models: readonly T[], indexes: Iterable<nu
   }
   return remaining;
 }
+
+/**
+ * A bulk deletion holds indexes, and indexes only mean something for one list
+ * snapshot. The confirmation must refuse to run after a save normalization,
+ * discard, or any other edit replaced that array.
+ */
+export function isModelListSnapshot(
+  current: readonly unknown[] | undefined,
+  snapshot: readonly unknown[],
+): boolean {
+  return current === snapshot;
+}

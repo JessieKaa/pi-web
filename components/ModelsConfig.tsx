@@ -7,7 +7,7 @@ import { useI18n } from "@/hooks/useI18n";
 import type { ModelCatalogPreset, ModelCatalogRecommendation } from "@/lib/model-catalog";
 import type { DiscoveredModel } from "@/lib/model-discovery";
 import { formatSamplingParams, parseSamplingParamsDraft } from "@/lib/model-sampling-params";
-import { removeModelIndexes, selectedIndexesToRemove } from "@/lib/models-bulk-delete";
+import { isModelListSnapshot, removeModelIndexes, selectedIndexesToRemove } from "@/lib/models-bulk-delete";
 import {
   hasModelCostDraftValue,
   modelCostToDraft,
@@ -210,7 +210,7 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete, onAddMod
   name: string; provider: ProviderEntry;
   onChange: (p: ProviderEntry) => void; onRename: (n: string) => void; onDelete: () => void;
   onAddModels: (models: DiscoveredModel[]) => void;
-  onDeleteModels: (indexes: number[]) => void;
+  onDeleteModels: (indexes: number[], models: readonly ModelEntry[]) => void;
 }) {
   const { t } = useI18n();
   const [editingName, setEditingName] = useState(name);
@@ -512,7 +512,7 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete, onAddMod
             type="button"
             className="models-settings-danger-button"
             disabled={existingSelectedCount === 0}
-            onClick={() => onDeleteModels(existingIndexesToRemove)}
+            onClick={() => onDeleteModels(existingIndexesToRemove, provider.models ?? [])}
             style={{ marginLeft: "auto", opacity: existingSelectedCount ? 1 : 0.5, cursor: existingSelectedCount ? "pointer" : "not-allowed" }}
           >
             {t("models.deleteSelected")}
@@ -1924,7 +1924,7 @@ export function ModelsConfig({ onControllerChange }: ModelsConfigProps) {
   const [query, setQuery] = useState("");
   const [expandedProviders, setExpandedProviders] = useState<ReadonlySet<string>>(new Set());
   const [mobileView, setMobileView] = useState<"list" | "detail">("list");
-  const [pendingDelete, setPendingDelete] = useState<Selection | { type: "models"; providerName: string; indexes: number[] } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<Selection | { type: "models"; providerName: string; indexes: number[]; models: readonly ModelEntry[] } | null>(null);
   const configRef = useRef(config);
   configRef.current = config;
 
@@ -2164,7 +2164,14 @@ export function ModelsConfig({ onControllerChange }: ModelsConfigProps) {
     if (!pendingDelete) return;
     if (pendingDelete.type === "provider") deleteProvider(pendingDelete.name);
     else if (pendingDelete.type === "model") removeModel(pendingDelete.providerName, pendingDelete.index);
-    else if (pendingDelete.type === "models") removeModels(pendingDelete.providerName, pendingDelete.indexes);
+    else if (pendingDelete.type === "models") {
+      const provider = configRef.current.providers?.[pendingDelete.providerName];
+      // A save normalization or discard replaced the list; stale indexes could
+      // now name different models, so drop the action instead of guessing.
+      if (provider && isModelListSnapshot(provider.models, pendingDelete.models)) {
+        removeModels(pendingDelete.providerName, pendingDelete.indexes);
+      }
+    }
     setPendingDelete(null);
   }, [pendingDelete, deleteProvider, removeModel, removeModels]);
 
@@ -2271,7 +2278,7 @@ export function ModelsConfig({ onControllerChange }: ModelsConfigProps) {
           onRename={(n) => renameProvider(selection.name, n)}
           onDelete={() => requestDelete({ type: "provider", name: selection.name })}
           onAddModels={(models) => addDiscoveredModels(selection.name, models)}
-          onDeleteModels={(indexes) => setPendingDelete({ type: "models", providerName: selection.name, indexes })}
+          onDeleteModels={(indexes, models) => setPendingDelete({ type: "models", providerName: selection.name, indexes, models })}
         />
       );
     }

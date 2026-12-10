@@ -346,13 +346,13 @@ test("existing model bulk selection is separate from discovery and resets with t
   assert.match(providerDetail, /models\.existingSelectAll/);
   assert.match(providerDetail, /models\.existingSelectedCount/);
   assert.match(providerDetail, /disabled=\{existingSelectedCount === 0\}/);
-  assert.match(providerDetail, /onClick=\{\(\) => onDeleteModels\(existingIndexesToRemove\)\}/);
+  assert.match(providerDetail, /onClick=\{\(\) => onDeleteModels\(existingIndexesToRemove, provider\.models \?\? \[\]\)\}/);
   assert.match(providerDetail, /models\.deleteSelected/);
 });
 
 test("bulk model deletion reuses the confirmation dialog and changes only the provider draft models", () => {
-  assert.match(source, /onDeleteModels=\{\(indexes\) => setPendingDelete\(\{ type: "models", providerName: selection\.name, indexes \}\)\}/);
-  assert.match(source, /pendingDelete\.type === "models"\) removeModels\(pendingDelete\.providerName, pendingDelete\.indexes\)/);
+  assert.match(source, /onDeleteModels=\{\(indexes, models\) => setPendingDelete\(\{ type: "models", providerName: selection\.name, indexes, models \}\)\}/);
+  assert.match(source, /if \(provider && isModelListSnapshot\(provider\.models, pendingDelete\.models\)\) \{\s*removeModels\(pendingDelete\.providerName, pendingDelete\.indexes\);/);
   const removeModels = source.slice(source.indexOf("const removeModels ="), source.indexOf("const requestDelete ="));
   assert.match(removeModels, /setConfig\(\(prev\) =>/);
   assert.match(removeModels, /removeModelIndexes\(provider\.models \?\? \[\], indexes\)/);
@@ -373,4 +373,9 @@ test("model detail moves deletion to a labelled danger section", () => {
   assert.match(modelDetail, /t\("models\.deleteModel"\)/);
   assert.doesNotMatch(modelDetail, /t\("i18n\.remove"\)/);
   assert.match(modelDetail, /aria-controls="model-advanced-settings"/);
+});
+
+test("bulk deletion is fenced to the model-list snapshot captured at confirmation", () => {
+  assert.match(source, /onDeleteModels=\{\(indexes, models\) => setPendingDelete\(\{ type: "models", providerName: selection\.name, indexes, models \}\)\}/);
+  assert.match(source, /if \(provider && isModelListSnapshot\(provider\.models, pendingDelete\.models\)\)/);
 });
