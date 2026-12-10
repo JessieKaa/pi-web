@@ -1213,12 +1213,20 @@ pre, code {
   min-height: 0;
   overflow: visible;
 }
+.codex-sidebar-recent .codex-sidebar-section-heading > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.codex-sidebar-recent .codex-sidebar-section-heading > button { flex: 0 0 auto; }
 .codex-sidebar-recent > [role="list"] {
   min-height: 0;
   padding: 6px 8px 4px;
   overflow: visible;
 }
-.codex-recent-project-group { padding: 2px 0 5px; }
+.codex-recent-project-group { padding: 1px 0 3px; }
 .codex-recent-project-heading {
   min-height: 28px;
   padding: 0 4px;
@@ -1228,6 +1236,15 @@ pre, code {
   color: var(--text-muted);
   font-size: var(--text-meta);
 }
+.codex-recent-project-heading[data-compact="true"] {
+  height: 18px;
+  min-height: 18px;
+  gap: 4px;
+  color: var(--text-dim);
+  font-size: calc(var(--text-meta) * 0.95);
+  letter-spacing: 0.01em;
+}
+.codex-recent-project-heading[data-compact="true"] svg { width: 12px; height: 12px; }
 .codex-recent-project-name {
   min-width: 0;
   flex: 1;
@@ -1236,6 +1253,20 @@ pre, code {
   white-space: nowrap;
   font-weight: var(--weight-semibold);
 }
+.codex-recent-project-prefix {
+  position: relative;
+  flex: 0 0 auto;
+  max-width: 72px;
+  margin-right: 4px;
+  padding-right: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-size: var(--text-meta);
+  font-weight: 500;
+}
+.codex-recent-project-prefix::after { content: "·"; position: absolute; right: 0; margin-left: 4px; color: var(--text-dim); }
 .codex-recent-project-group .codex-recent-session-row { margin-left: 8px; }
 .codex-recent-session-row > .codex-sidebar-icon-button {
   width: 24px;
