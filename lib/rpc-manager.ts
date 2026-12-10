@@ -5,6 +5,7 @@ import { queueModesFromGlobal, type QueueMode } from "./queue-modes";
 import { canReachIndirectMcpTools, filterReachableMcpServers } from "./mcp-reachability";
 import { loadMcpConfigForSession } from "./mcp-runtime-config";
 import { createLazyMcpRegistrar, type LazyMcpControls, type LazyMcpServer } from "./mcp-lazy";
+import { resolveMaxIdleSessions, selectSessionsToEvict } from "./session-lru";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
 import { existsSync, realpathSync, statSync, writeFileSync } from "fs";
@@ -206,6 +207,12 @@ export function resolveSessionIdleTimeoutMs(
 }
 
 const SESSION_IDLE_TIMEOUT_MS = resolveSessionIdleTimeoutMs();
+/**
+ * Warm-wrapper bound. `PI_WEB_IDLE_TIMEOUT_MS=0` turns off time-based eviction so
+ * switching stays instant; this keeps the number of idle wrappers finite anyway.
+ * `0` disables the bound.
+ */
+const MAX_IDLE_SESSIONS = resolveMaxIdleSessions();
 
 export interface RpcSessionStartOptions {
   toolNames?: string[];
@@ -357,6 +364,8 @@ export class AgentSessionWrapper {
   private unregistered = false;
   private forceShutdownOnIdle = false;
   private sessionLeaseExpiresAt = 0;
+  /** Touched by commands, lease renewals, and session start; drives the LRU cap. */
+  private lastUsedAt = Date.now();
   /**
    * Whether this session can call tools that are not declared to the model.
    * MCP servers were filtered on it at session start; enabling codemode or
@@ -433,6 +442,7 @@ export class AgentSessionWrapper {
       this.trackActiveToolEvent(event);
       if (RUNNING_STATE_EVENT_TYPES.has(event.type)) notifyRunningChange();
     });
+    this.lastUsedAt = Date.now();
     this.resetIdleTimer();
     notifyRunningChange();
     debugSession("session started", { sessionId: this.inner.sessionId, idleTimeoutMs: SESSION_IDLE_TIMEOUT_MS });
@@ -717,6 +727,19 @@ export class AgentSessionWrapper {
 
   setSessionLease(expiresAt = leaseExpiresAt()): void {
     this.sessionLeaseExpiresAt = expiresAt;
+    this.lastUsedAt = Date.now();
+  }
+
+  touch(): void {
+    this.lastUsedAt = Date.now();
+  }
+
+  get idleSince(): number {
+    return this.lastUsedAt;
+  }
+
+  isShuttingDown(): boolean {
+    return this.shutdownPromise !== null;
   }
 
   hasActiveSessionLease(now = Date.now()): boolean {
@@ -773,6 +796,7 @@ export class AgentSessionWrapper {
         throw new Error("Session is shutting down");
       }
     }
+    this.touch();
     // Status reconciliation must not postpone forced cleanup after Stop.
     if (!this.isReadonlyStatusCommand(type)) this.resetIdleTimer();
     if (this.shouldWaitForExtensions(type)) await this.waitForExtensionsBound();
@@ -2017,6 +2041,39 @@ function getRegistry(): Map<string, AgentSessionWrapper> {
   return globalThis.__piSessions;
 }
 
+/**
+ * Shut down the least recently used idle wrappers beyond `MAX_IDLE_SESSIONS`.
+ * Running, leased, and in-progress-teardown wrappers are never candidates.
+ */
+export function evictSessionsOverCap(keepId?: string): string[] {
+  // `0` disables the bound; otherwise the cap counts the session being created,
+  // so a user's "keep 8 warm sessions" means 8 wrappers in total.
+  if (MAX_IDLE_SESSIONS <= 0) return [];
+  const cap = Math.max(0, MAX_IDLE_SESSIONS - 1);
+  const registry = getRegistry();
+  const evicted = selectSessionsToEvict(
+    [...registry.entries()].map(([id, wrapper]) => ({
+      id,
+      lastUsedAt: wrapper.idleSince,
+      running: wrapper.isRunning(),
+      leased: wrapper.hasActiveSessionLease(),
+      shuttingDown: wrapper.isShuttingDown(),
+    })),
+    cap,
+    { keepId },
+  );
+  for (const id of evicted) {
+    debugSession("lru eviction", { sessionId: id, cap: MAX_IDLE_SESSIONS });
+    void registry.get(id)?.shutdown().catch((error) => {
+      console.warn(
+        "[pi-web] LRU eviction failed:",
+        error instanceof Error ? error.message : error,
+      );
+    });
+  }
+  return evicted;
+}
+
 // Built-in subagent runtime (ported from upstream v0.9.1). Children are created
 // in-process through this server's own pi runtime, so a child gets the same
 // tools and PATH as its parent instead of spawning a separate `pi` CLI.
@@ -2038,6 +2095,9 @@ const SUBAGENT_CONTROLLER = createSubagentController({
     if (childFile) cacheSessionPath(childId, childFile);
     wrapper.onDestroy(() => getRegistry().delete(childId));
     getRegistry().set(childId, wrapper);
+    // Subagent children count toward the warm-wrapper bound too; a running child
+    // is never a candidate.
+    evictSessionsOverCap(childId);
     wrapper.start();
     wrapper.beginExtensionBinding({ forceEmptySystemPrompt: options?.chatOnly === true });
   },
@@ -2565,6 +2625,7 @@ export async function startRpcSession(
 
     wrapper.onDestroy(() => registry.delete(realSessionId));
     registry.set(realSessionId, wrapper);
+    evictSessionsOverCap(realSessionId);
     wrapper.beginExtensionBinding({ forceEmptySystemPrompt: toolNames?.length === 0 || chatOnly });
 
     return { session: wrapper, realSessionId };

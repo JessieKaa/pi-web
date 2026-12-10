@@ -16,7 +16,7 @@
 | 首屏 eager chunk 图（markdown 328KB + katex 259KB + esm 611KB） | `esm` 的 135.2ms `evaluateModule` 已坐实，作用域是 **TBT/INP，不是 LCP** | 高 |
 | 初始 transcript 提交 `ne` 106.4ms | **LCP render delay 的真正主体**，其中 27.8ms 由 `scrollIntoView` 同步强制 Layout | 高 |
 | 流式每帧 React commit | `(program)` 718ms（58% busy）是最大桶；delta 与滚动 rAF 合并**均已存在** | 中 |
-| 每次选中会话无条件 bootstrap 一个服务端 AgentSession | 与视口宽度、面板状态都无关；本实例 `PI_WEB_IDLE_TIMEOUT_MS=0`，**永不回收** | 高（机制）/ 中（单会话量级） |
+| 每次选中会话无条件 bootstrap 一个服务端 AgentSession | 与视口宽度、面板状态都无关；本实例 `PI_WEB_IDLE_TIMEOUT_MS=0`，**永不回收**。后续已加 `PI_WEB_MAX_IDLE_SESSIONS`（默认 8）的 LRU 上限，见 AGENTS.md | 高（机制）/ 中（单会话量级） |
 | `__piSessionListCache` 是假缓存 | 只声明与 invalidate，**全仓库无读取点**；每次轮询跑目录 walk + SQLite 全表 + 每 cwd `resolveProject()` | 高 |
 | 浏览器内存 20–30MB | 该数字是**未 GC**读数；强制 GC 后为 11.7–25.6 MB | 高 |
 | "无内存泄漏" | 单张快照只能证明"此刻不大"，不能证明无泄漏 | **低** |

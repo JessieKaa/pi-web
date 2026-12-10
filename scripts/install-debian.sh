@@ -29,6 +29,7 @@ AGENT_DIR="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
 PORT="${PI_WEB_PORT:-30141}"
 HOST="${PI_WEB_HOST:-127.0.0.1}"
 IDLE_TIMEOUT_MS="${PI_WEB_IDLE_TIMEOUT_MS:-0}"
+MAX_IDLE_SESSIONS="${PI_WEB_MAX_IDLE_SESSIONS:-8}"
 NODE_BIN_OVERRIDE="${PI_WEB_NODE_BIN:-}"
 NODE_VERSION="${PI_WEB_NODE_VERSION:-24}"
 NVM_VERSION="${PI_WEB_NVM_VERSION:-v0.40.3}"
@@ -62,6 +63,7 @@ Usage: scripts/install-debian.sh [options]
   --port N               Listen port (default: 30141)
   --host ADDR            Bind address (default: 127.0.0.1)
   --idle-timeout MS      Idle session shutdown, 0 disables (default: 0)
+  --max-idle-sessions N  Warm sessions kept at most, 0 disables (default: 8)
   --node-bin PATH        Node executable for the service (default: auto-detect)
   --node-version N       Node major version to install when missing (default: 24)
   --config-from SRC      Seed the four pi config files from a local dir or
@@ -91,6 +93,7 @@ while (( $# > 0 )); do
     --port) PORT="${2:?--port needs a number}"; shift 2 ;;
     --host) HOST="${2:?--host needs an address}"; shift 2 ;;
     --idle-timeout) IDLE_TIMEOUT_MS="${2:?--idle-timeout needs milliseconds}"; shift 2 ;;
+    --max-idle-sessions) MAX_IDLE_SESSIONS="${2:?--max-idle-sessions needs a count}"; shift 2 ;;
     --node-bin) NODE_BIN_OVERRIDE="${2:?--node-bin needs a path}"; shift 2 ;;
     --node-version) NODE_VERSION="${2:?--node-version needs a major version}"; shift 2 ;;
     --config-from) CONFIG_FROM="${2:?--config-from needs a source}"; shift 2 ;;
@@ -108,6 +111,7 @@ done
 
 [[ "$PORT" =~ ^[0-9]+$ ]] || fail "--port must be numeric: $PORT"
 [[ "$IDLE_TIMEOUT_MS" =~ ^[0-9]+$ ]] || fail "--idle-timeout must be numeric: $IDLE_TIMEOUT_MS"
+[[ "$MAX_IDLE_SESSIONS" =~ ^[0-9]+$ ]] || fail "--max-idle-sessions must be numeric: $MAX_IDLE_SESSIONS"
 
 if [[ "$HOST" != "127.0.0.1" && "$HOST" != "localhost" && "$HOST" != "::1" ]]; then
   [[ -n "${PI_WEB_PASSWORD:-}" ]] \
@@ -417,6 +421,7 @@ write_unit() {
     printf 'Environment=PI_WEB_TANSTACK_OUTPUT_DIR=%s\n' "$DEPLOY_DIR"
     printf 'Environment=PI_WEB_NO_OPEN=1\n'
     printf 'Environment=PI_WEB_IDLE_TIMEOUT_MS=%s\n' "$IDLE_TIMEOUT_MS"
+    printf 'Environment=PI_WEB_MAX_IDLE_SESSIONS=%s\n' "$MAX_IDLE_SESSIONS"
     printf 'Environment=NITRO_HOST=%s\n' "$HOST"
     printf 'Environment=NITRO_PORT=%s\n' "$PORT"
     printf 'Environment=PATH=%s\n' "$service_path"

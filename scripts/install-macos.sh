@@ -24,6 +24,7 @@ LOG_DIR="${PI_WEB_LOG_DIR:-$HOME/Library/Logs/pi-web}"
 PORT="${PI_WEB_PORT:-30141}"
 HOST="${PI_WEB_HOST:-127.0.0.1}"
 IDLE_TIMEOUT_MS="${PI_WEB_IDLE_TIMEOUT_MS:-0}"
+MAX_IDLE_SESSIONS="${PI_WEB_MAX_IDLE_SESSIONS:-8}"
 NODE_BIN_OVERRIDE="${PI_WEB_NODE_BIN:-}"
 
 CONFIG_FROM=""
@@ -58,6 +59,7 @@ Usage: scripts/install-macos.sh [options]
   --port N               Listen port (default: 30141)
   --host ADDR            Bind address (default: 127.0.0.1)
   --idle-timeout MS      Idle session shutdown, 0 disables (default: 0)
+  --max-idle-sessions N  Warm sessions kept at most, 0 disables (default: 8)
   --node-bin PATH        Node executable for the service (default: auto-detect)
   --config-from SRC      Seed pi config from a local dir or user@host:path
   --force-config         Overwrite existing pi config files
@@ -76,6 +78,7 @@ while (( $# > 0 )); do
     --port) PORT="${2:?--port needs a number}"; shift 2 ;;
     --host) HOST="${2:?--host needs an address}"; shift 2 ;;
     --idle-timeout) IDLE_TIMEOUT_MS="${2:?--idle-timeout needs milliseconds}"; shift 2 ;;
+    --max-idle-sessions) MAX_IDLE_SESSIONS="${2:?--max-idle-sessions needs a count}"; shift 2 ;;
     --node-bin) NODE_BIN_OVERRIDE="${2:?--node-bin needs a path}"; shift 2 ;;
     --config-from) CONFIG_FROM="${2:?--config-from needs a source}"; shift 2 ;;
     --force-config) CONFIG_FORCE=1; shift ;;
@@ -91,6 +94,7 @@ done
 [[ "$(uname -s)" == "Darwin" ]] || fail "this installer targets macOS"
 [[ "$PORT" =~ ^[0-9]+$ ]] || fail "--port must be numeric: $PORT"
 [[ "$IDLE_TIMEOUT_MS" =~ ^[0-9]+$ ]] || fail "--idle-timeout must be numeric: $IDLE_TIMEOUT_MS"
+[[ "$MAX_IDLE_SESSIONS" =~ ^[0-9]+$ ]] || fail "--max-idle-sessions must be numeric: $MAX_IDLE_SESSIONS"
 [[ -n "$REPO_DIR" ]] || REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_DIR="$(cd -- "$REPO_DIR" && pwd)"
 [[ -f "$REPO_DIR/package.json" ]] || fail "no package.json in $REPO_DIR"
@@ -305,6 +309,8 @@ write_plist() {
     <string>1</string>
     <key>PI_WEB_IDLE_TIMEOUT_MS</key>
     <string>$IDLE_TIMEOUT_MS</string>
+    <key>PI_WEB_MAX_IDLE_SESSIONS</key>
+    <string>$MAX_IDLE_SESSIONS</string>
     <key>NITRO_HOST</key>
     <string>$(xml_escape "$HOST")</string>
     <key>NITRO_PORT</key>
