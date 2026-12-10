@@ -483,3 +483,23 @@ test("returning to a background tab revalidates the shared groups", async () => 
   const source = await readFile(new URL("./CodexSidebar.tsx", import.meta.url), "utf8");
   assert.match(source, /Groups are shared between browsers[\s\S]*?void loadData\(false\);/);
 });
+
+
+test("recent label preference hydrates before persisting", () => {
+  assert.match(sidebar, /useState<RecentProjectLabelMode>\(DEFAULT_RECENT_PROJECT_LABEL_MODE\)/);
+  assert.match(sidebar, /useEffect\(\(\) => \{\s*let saved = DEFAULT_RECENT_PROJECT_LABEL_MODE;[\s\S]*?parseRecentProjectLabelMode\(localStorage\.getItem\(RECENT_PROJECT_LABEL_STORAGE_KEY\)\)[\s\S]*?setRecentLabelMode\(saved\);[\s\S]*?recentLabelInitializedRef\.current = true;\s*\}, \[\]\)/);
+  assert.match(sidebar, /if \(!recentLabelInitializedRef\.current\) return;[\s\S]*?recentLabelPendingRef\.current !== recentLabelMode\) return;[\s\S]*?localStorage\.setItem\(RECENT_PROJECT_LABEL_STORAGE_KEY, recentLabelMode\)/);
+});
+
+test("recent label toggle and group rendering follow the heading plan", () => {
+  const start = sidebar.indexOf('className="codex-sidebar-section codex-sidebar-recent"');
+  const recent = sidebar.slice(start, sidebar.indexOf('<section className="codex-sidebar-section">', start));
+  assert.match(recent, /<IconButton label=\{t\("sidebar\.recentLabelMode"\)\}[\s\S]*?event\.stopPropagation\(\); setRecentLabelMode\(\(mode\) => nextRecentProjectLabelMode\(mode\)\)/);
+  for (const mode of ["Full", "Short", "Hidden"]) assert.ok(recent.includes("sidebar.recentLabelMode" + mode));
+  assert.match(recent, /recentProjectGroups\.map\(\(\{ project, projectLabel, sessions: projectSessions \}\) => \{\s*const plan = planRecentProjectHeading\(recentLabelMode, projectSessions\.length\)/);
+  assert.match(recent, /role="group" aria-label=\{projectLabel\} title=\{project\.path\}[\s\S]*?\{plan\.heading && \(\s*<div className="codex-recent-project-heading" data-compact=\{plan\.compact \? "true" : undefined\}/);
+  assert.match(recent, /projectPrefix=\{plan\.prefix \? projectLabel : undefined\}\s*projectPath=\{project\.path\}/);
+  const row = sidebar.slice(sidebar.indexOf("function SessionRow("));
+  assert.match(row, /projectPrefix\?: string/);
+  assert.match(row, /isRecent && projectPrefix && <span className="codex-recent-project-prefix" title=\{projectPath\}>\{projectPrefix\}<\/span>\}\s*<span className=\{`codex-session-title/);
+});

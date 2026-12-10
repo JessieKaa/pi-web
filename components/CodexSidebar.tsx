@@ -12,13 +12,14 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArrowDown, ArrowUp, ChevronRight, Ellipsis, Folder, FolderPlus, ListMinus, LoaderCircle, MessageSquare, PanelLeft, Pencil, Pin, PinOff, Plus, RefreshCw, Search, Star, StarOff, Trash2, X } from "lucide-react";
+import { Archive, ArrowDown, ArrowUp, ChevronRight, Ellipsis, Folder, FolderPlus, ListMinus, LoaderCircle, MessageSquare, PanelLeft, Pencil, Pin, PinOff, Plus, RefreshCw, Search, Star, StarOff, Tags, Trash2, X } from "lucide-react";
 import { useI18n } from "@/hooks/useI18n";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import { sessionIdsToArchive } from "@/lib/sidebar-archive-all";
 import { fetchJsonCached } from "@/lib/api-cache";
 import { filterProjectSessions, matchesSidebarQuery, sidebarProjectName, sidebarSessionTitle } from "@/lib/codex-sidebar-search";
 import type { ProjectPreference } from "@/lib/project-registry";
+import { DEFAULT_RECENT_PROJECT_LABEL_MODE, RECENT_PROJECT_LABEL_STORAGE_KEY, nextRecentProjectLabelMode, parseRecentProjectLabelMode, planRecentProjectHeading, type RecentProjectLabelMode } from "@/lib/project-label";
 import { assignGroup, filterProjectsByGroup, groupIdFor, GROUP_ID_PATTERN, MAX_PROJECT_GROUPS, nextGroupId, projectGroupCounts, removeGroup, type ProjectGroup, type ProjectGroups } from "@/lib/project-groups";
 import { discloseProjectSessions, PROJECT_SESSION_INCREMENT, PROJECT_SESSION_INITIAL_LIMIT } from "@/lib/project-session-disclosure";
 import { buildRecentProjectGroups, filterRecentProjectGroups, pruneHiddenRecentSessions, readHiddenRecentSessions, writeHiddenRecentSessions } from "@/lib/recent-sessions";
@@ -161,18 +162,19 @@ function newDraftId(): string {
 
 const IconButton = forwardRef<HTMLButtonElement, {
   label: string;
+  title?: string;
   onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
   children: ReactNode;
   disabled?: boolean;
   busy?: boolean;
-}>(function IconButton({ label, onClick, children, disabled, busy }, ref) {
+}>(function IconButton({ label, title, onClick, children, disabled, busy }, ref) {
   return (
     <button
       ref={ref}
       type="button"
       className="codex-sidebar-icon-button"
       aria-label={label}
-      title={label}
+      title={title ?? label}
       aria-busy={busy || undefined}
       disabled={disabled || busy}
       onClick={onClick}
@@ -256,6 +258,9 @@ export function CodexSidebar({
   const [worktreeProjectRoot, setWorktreeProjectRoot] = useState<string | null>(null);
   const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [recentOpen, setRecentOpen] = useState(readRecentOpen);
+  const [recentLabelMode, setRecentLabelMode] = useState<RecentProjectLabelMode>(DEFAULT_RECENT_PROJECT_LABEL_MODE);
+  const recentLabelInitializedRef = useRef(false);
+  const recentLabelPendingRef = useRef<RecentProjectLabelMode | null>(null);
   const [projectsOpen, setProjectsOpen] = useState(readProjectsOpen);
   const [starredOpen, setStarredOpen] = useState(readStarredOpen);
   const [worktreeBusy, setWorktreeBusy] = useState(false);
@@ -359,6 +364,23 @@ export function CodexSidebar({
       else localStorage.setItem(ACTIVE_GROUP_STORAGE_KEY, activeGroupId);
     } catch { /* Browser storage is best-effort. */ }
   }, [activeGroupId]);
+  useEffect(() => {
+    let saved = DEFAULT_RECENT_PROJECT_LABEL_MODE;
+    try { saved = parseRecentProjectLabelMode(localStorage.getItem(RECENT_PROJECT_LABEL_STORAGE_KEY)); }
+    catch { /* Browser storage is best-effort. */ }
+    recentLabelPendingRef.current = saved;
+    setRecentLabelMode(saved);
+    recentLabelInitializedRef.current = true;
+  }, []);
+  useEffect(() => {
+    if (!recentLabelInitializedRef.current) return;
+    // The first effect schedules a render; do not overwrite storage with the
+    // server default while that update is still pending (including StrictMode).
+    if (recentLabelPendingRef.current !== null && recentLabelPendingRef.current !== recentLabelMode) return;
+    recentLabelPendingRef.current = null;
+    try { localStorage.setItem(RECENT_PROJECT_LABEL_STORAGE_KEY, recentLabelMode); }
+    catch { /* Browser storage is best-effort. */ }
+  }, [recentLabelMode]);
   useEffect(() => { writeStringSet(COLLAPSED_STORAGE_KEY, collapsed); }, [collapsed]);
   useEffect(() => { writeStringSet(UNREAD_STORAGE_KEY, unreadIds); }, [unreadIds]);
   useEffect(() => { writeHiddenRecentSessions(hiddenRecentAt); }, [hiddenRecentAt]);
@@ -1131,10 +1153,17 @@ export function CodexSidebar({
 
       <div className="codex-sidebar-navigation">
       <section className="codex-sidebar-section codex-sidebar-recent">
-        <button type="button" className="codex-sidebar-section-heading" onClick={() => setRecentOpen((open) => !open)} aria-expanded={recentOpen}>
-          <Chevron open={recentOpen} />
-          <span>{t("sidebar.recent")}</span>
-        </button>
+        <div className="codex-recent-section-header" style={{ display: "flex", alignItems: "center" }}>
+          <button type="button" className="codex-sidebar-section-heading" style={{ flex: "1 1 0", minWidth: 0 }} onClick={() => setRecentOpen((open) => !open)} aria-expanded={recentOpen}>
+            <Chevron open={recentOpen} />
+            <span>{t("sidebar.recent")}</span>
+          </button>
+          <IconButton label={t("sidebar.recentLabelMode")}
+            title={t(recentLabelMode === "full" ? "sidebar.recentLabelModeFull" : recentLabelMode === "short" ? "sidebar.recentLabelModeShort" : "sidebar.recentLabelModeHidden")}
+            onClick={(event) => { event.stopPropagation(); setRecentLabelMode((mode) => nextRecentProjectLabelMode(mode)); }}>
+            <Tags size={14} aria-hidden="true" />
+          </IconButton>
+        </div>
         {recentOpen && (
         <div role="list">
           {loading && (
@@ -1145,12 +1174,16 @@ export function CodexSidebar({
           {filterQuery && recentProjectGroups.length === 0 && !loading && (
             <div className="codex-sidebar-empty">{t("sidebar.noMatches")}</div>
           )}
-          {recentProjectGroups.map(({ project, projectLabel, sessions: projectSessions }) => (
-            <div className="codex-recent-project-group" key={project.path} role="group" aria-label={projectLabel}>
-              <div className="codex-recent-project-heading" title={project.path}>
-                <FolderIcon />
-                <span className="codex-recent-project-name">{projectLabel}</span>
-              </div>
+          {recentProjectGroups.map(({ project, projectLabel, sessions: projectSessions }) => {
+            const plan = planRecentProjectHeading(recentLabelMode, projectSessions.length);
+            return (
+            <div className="codex-recent-project-group" key={project.path} role="group" aria-label={projectLabel} title={project.path}>
+              {plan.heading && (
+                <div className="codex-recent-project-heading" data-compact={plan.compact ? "true" : undefined} title={project.path}>
+                  <FolderIcon />
+                  <span className="codex-recent-project-name">{projectLabel}</span>
+                </div>
+              )}
               {projectSessions.map((session) => (
                 <SessionRow
                   key={session.id}
@@ -1159,6 +1192,8 @@ export function CodexSidebar({
                   running={activeRootIds.has(session.id)}
                   unread={unreadIds.has(session.id)}
                   variant="recent"
+                  projectPrefix={plan.prefix ? projectLabel : undefined}
+                  projectPath={project.path}
                   pinned={pinnedRecentIds.has(session.id)}
                   starred={starredIds.has(session.id)}
                   onToggleStar={() => toggleStarred(session.id)}
@@ -1195,7 +1230,8 @@ export function CodexSidebar({
                 />
               ))}
             </div>
-          ))}
+            );
+          })}
         </div>
         )}
       </section>
@@ -1597,12 +1633,14 @@ export function CodexSidebar({
   );
 }
 
-function SessionRow({ session, selected, running, unread, variant = "nested", pinned, starred, onTogglePinned, onToggleStar, onRemoveFromRecent, relativeTime, onSelect, onChanged, onDeleted, onArchive }: {
+function SessionRow({ session, selected, running, unread, variant = "nested", projectPrefix, projectPath, pinned, starred, onTogglePinned, onToggleStar, onRemoveFromRecent, relativeTime, onSelect, onChanged, onDeleted, onArchive }: {
   session: SessionInfo;
   selected: boolean;
   running: boolean;
   unread: boolean;
   variant?: "nested" | "recent";
+  projectPrefix?: string;
+  projectPath?: string;
   pinned?: boolean;
   starred?: boolean;
   onTogglePinned?: () => void;
@@ -1735,7 +1773,8 @@ function SessionRow({ session, selected, running, unread, variant = "nested", pi
         ) : (
           <span className="codex-session-state" data-unread={unread} />
         )}
-            <span className={`codex-session-title${isRecent ? " codex-recent-session-title" : ""}`}>{title}</span>
+        {isRecent && projectPrefix && <span className="codex-recent-project-prefix" title={projectPath}>{projectPrefix}</span>}
+        <span className={`codex-session-title${isRecent ? " codex-recent-session-title" : ""}`}>{title}</span>
       </button>
       )}
       {isRecent && pinned && onTogglePinned && (
