@@ -82,3 +82,15 @@ test("overflowing groups are scrollable and say so without hiding the strip", as
   const strip = wrap.slice(wrap.indexOf('className="codex-group-tabs"'), wrap.indexOf("})}"));
   assert.doesNotMatch(strip, /codex-group-tabs-scroll/);
 });
+
+test("a vertical wheel over the group row walks the strip sideways", async () => {
+  const source = await readFile(new URL("./ProjectGroupTabs.tsx", import.meta.url), "utf8");
+  // Bound to the whole row (gaps, arrows, ＋) and to the strip's own scroller.
+  assert.match(source, /row\.addEventListener\("wheel", onWheel, \{ passive: false \}\)/);
+  assert.match(source, /row\.removeEventListener\("wheel", onWheel\)/);
+  assert.match(source, /Math\.abs\(event\.deltaX\) > Math\.abs\(event\.deltaY\) \? event\.deltaX : event\.deltaY/);
+  // Pinch-zoom stays the browser's, and an exhausted strip releases the gesture.
+  assert.match(source, /if \(event\.ctrlKey\) return;/);
+  assert.match(source, /if \(next === bar\.scrollLeft\) return;/);
+  assert.match(source, /event\.preventDefault\(\);\n\s*bar\.scrollLeft = next;/);
+});

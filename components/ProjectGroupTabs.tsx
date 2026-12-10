@@ -38,6 +38,7 @@ export function ProjectGroupTabs({ groups, counts, activeGroupId, runningGroupId
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const tabRefs = useRef(new Map<string | null, HTMLDivElement>());
   const barRef = useRef<HTMLDivElement>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
   // Chip widths depend on the group names, so the strip can overflow in a 260px
   // rail. Arrows appear only then: a fade/sliver cue hid the very chip it hinted at.
   const [scrollState, setScrollState] = useState({ left: false, right: false });
@@ -104,6 +105,30 @@ export function ProjectGroupTabs({ groups, counts, activeGroupId, runningGroupId
     return () => { bar.removeEventListener("scroll", measure); observer.disconnect(); };
   }, [groups, editing]);
 
+  // A vertical wheel over the strip should walk the groups sideways: the strip is
+  // the only horizontal scroller in the rail, and a wheel there otherwise does
+  // nothing (or scrolls the page away).
+  useEffect(() => {
+    const row = rowRef.current;
+    const bar = barRef.current;
+    if (!row || !bar) return;
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) return; // pinch-zoom stays the browser's
+      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      if (!delta) return;
+      const max = bar.scrollWidth - bar.clientWidth;
+      if (max <= 0) return;
+      const next = Math.max(0, Math.min(max, bar.scrollLeft + delta));
+      // At either end let the page keep the gesture instead of swallowing it.
+      if (next === bar.scrollLeft) return;
+      event.preventDefault();
+      bar.scrollLeft = next;
+    };
+    // Bound to the whole row so hovering the gaps, arrows, or ＋ scrolls too.
+    row.addEventListener("wheel", onWheel, { passive: false });
+    return () => row.removeEventListener("wheel", onWheel);
+  }, []);
+
   const scrollTabs = (direction: -1 | 1) => {
     const bar = barRef.current;
     if (!bar) return;
@@ -126,7 +151,7 @@ export function ProjectGroupTabs({ groups, counts, activeGroupId, runningGroupId
 
   const selectedMenuGroup = groups.find((group) => group.id === menu?.id);
   return <>
-    <div className="codex-group-tabs-row">
+    <div className="codex-group-tabs-row" ref={rowRef}>
     {scrollState.left && (
       <button type="button" className="codex-group-tabs-scroll" data-direction="left" aria-label={t("sidebar.groupScrollLeft")} onClick={() => scrollTabs(-1)}>
         <ChevronLeft size={13} aria-hidden="true" />

@@ -5092,6 +5092,7 @@ span.subagent-tree-disclosure { cursor: default; }
 /* Project group tabs */
 /* The 全部|分组… row: the list scrolls, the ＋ stays reachable at the right edge.
    A partly clipped next chip is the overflow cue, so do not mask the edges. */
+/* The strip owns its wheel gesture, so the row must not rubber-band. */
 .codex-group-tabs-row {
   position: sticky;
   top: 0;
