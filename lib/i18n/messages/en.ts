@@ -876,5 +876,16 @@ export const enLocale: LocalePlugin = {
     "plantuml.error": "Diagram failed to render",
     "plantuml.retry": "Retry",
     "plantuml.diagram": "PlantUML diagram",
+
+    // References to earlier sessions.
+    "sessionReference.sessions": "# Sessions",
+    "sessionReference.loading": "Loading sessions…",
+    "sessionReference.loadError": "Could not load sessions.",
+    "sessionReference.noMatches": "No matching sessions",
+    "sessionReference.limit": "Up to 8 session references per message",
+    "sessionReference.remove": "Remove reference: {title}",
+    "sessionReference.messages": "{count} messages",
+    "sessionReference.omitted": "{count} omitted",
+    "sessionReference.shellUnsupported": "Remove session references before running a shell command.",
   },
 };

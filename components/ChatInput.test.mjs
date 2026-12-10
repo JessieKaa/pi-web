@@ -457,8 +457,8 @@ test("streaming composer shows a clickable interject button that steers", async 
   const source = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
   // Draft + running: filled ArrowUp 插话. Enter still queues on desktop;
   // mobile has no Enter-to-send, so ListPlus queues.
-  assert.match(source, /\(value\.trim\(\) \|\| attachedImages\.length\) && onSteer/);
-  assert.match(source, /isMobile && \(value\.trim\(\) \|\| attachedImages\.length\) && onFollowUp/);
+  assert.match(source, /\(value\.trim\(\) \|\| attachedImages\.length \|\| sessionReferences\.length\) && onSteer/);
+  assert.match(source, /isMobile && \(value\.trim\(\) \|\| attachedImages\.length \|\| sessionReferences\.length\) && onFollowUp/);
   assert.match(source, /onClick=\{?\(\) => sendQueued\(false\)/);
   assert.match(source, /onClick=\{?\(\) => sendQueued\(true\)/);
   assert.match(source, /<ListPlus /);
@@ -550,7 +550,7 @@ test("sizes the @ file picker against the visible composer area", async () => {
 test("clears slash commands before waiting for a builtin handler", async () => {
   const source = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
   const start = source.indexOf("const handleSend = useCallback");
-  const end = source.indexOf("}, [value, attachedImages", start);
+  const end = source.indexOf("}, [value, sessionReferences, attachedImages", start);
   const handleSend = source.slice(start, end);
   const clearAt = handleSend.indexOf("clearInput()");
   const awaitAt = handleSend.indexOf("await onBuiltinCommand");
@@ -558,4 +558,52 @@ test("clears slash commands before waiting for a builtin handler", async () => {
   assert.ok(clearAt >= 0, "handleSend should clear the composer");
   assert.ok(awaitAt >= 0, "handleSend should still wait for builtin commands");
   assert.ok(clearAt < awaitAt, "/compact must leave the input before compaction finishes");
+});
+
+test("# picker loads lazily once, filters sessions, inserts chips, and wraps all send paths", async () => {
+  const source = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  assert.match(source, /data-session-reference-menu/);
+  assert.match(source, /data-session-reference-chips/);
+  assert.match(source, /sessionsRequestedRef\.current = true/);
+  assert.match(source, /if \(!hashTokenActive \|\| sessionsRequestedRef\.current\) return/);
+  assert.match(source, /fetch\("\/api\/sessions"\)/);
+  assert.match(source, /session\.name \?\? "".*session\.firstMessage.*session\.cwd/);
+  assert.match(source, /\)\.slice\(0, 8\)/);
+  assert.match(source, /canAddSessionReference\(sessionReferences, session\.id\)/);
+  assert.match(source, /hashMenuOpen && hashQuery !== null && !isComposing/);
+  assert.match(source, /applySessionCompletion\(hashMatches\[hashActiveIndex\]\)/);
+  assert.match(source, /subscribeUpwardMenuMaxHeight\(menu, setHashMenuMaxHeight\)/);
+  assert.match(source, /sessionReference\.remove/);
+  assert.equal((source.match(/const msg = withSessionReferences\(value\.trim\(\), sessionReferences\)/g) ?? []).length, 2);
+  assert.ok(source.indexOf("data-session-reference-chips") < source.indexOf("<textarea"));
+  const completion = source.slice(source.indexOf("const applySessionCompletion"), source.indexOf("// ── @ file autocomplete"));
+  assert.match(completion, /setSessionReferences/);
+  assert.doesNotMatch(completion, /sessionReferenceToken|withSessionReferences/);
+  assert.match(source, /if \(referenceShellConflict\) return/);
+});
+
+test("reference chips survive draft storage, rekeying and composer remounts", () => {
+  const key = "session-reference-draft";
+  const nextKey = "session-reference-draft-next";
+  const target = { id: "12345678-1234-1234-1234-123456789abc", title: "Old chat" };
+  clearDraft(key);
+  clearDraft(nextKey);
+  setDraft(key, { value: "", images: [], sessionReferences: [target] });
+  assert.deepEqual(getDraft(key).sessionReferences, [target]);
+  const html = renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(ChatInput, {
+    draftKey: key, isStreaming: false, onSend() {}, onAbort() {},
+  })));
+  assert.match(html, /data-session-reference-chips/);
+  assert.match(html, /# Old chat/);
+  assert.match(html, /aria-label="Remove reference: Old chat"/);
+  assert.doesNotMatch(html, /<textarea[^>]*>[^<]*#session:/);
+  setDraft(key, { value: "!echo hello", images: [], sessionReferences: [target] });
+  const shellHtml = renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(ChatInput, {
+    draftKey: key, isStreaming: false, onSend() {}, onAbort() {},
+  })));
+  assert.match(shellHtml, /Remove session references before running a shell command/);
+  assert.match(shellHtml, /disabled=""[^>]*[^>]*aria-label="Send"/);
+  assert.deepEqual(rekeyDraft(key, nextKey).sessionReferences, [target]);
+  clearDraft(key);
+  clearDraft(nextKey);
 });

@@ -10,6 +10,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const { MarkdownBody } = await jiti.import("./MarkdownBody.tsx");
 const { normalizeDisplayMath } = await jiti.import("../lib/markdown.ts");
+const { I18nProvider } = await jiti.import("../hooks/useI18n.tsx");
 
 test("defers the markdown renderer from the message view entry chunk", async () => {
   const source = await import("node:fs/promises").then((fs) => fs.readFile(new URL("./MessageView.tsx", import.meta.url), "utf8"));
@@ -129,4 +130,25 @@ test("does not normalize escaped delimiters or link destinations", () => {
 
   assert.equal(normalizeDisplayMath(escaped), escaped);
   assert.equal(normalizeDisplayMath(link), link);
+});
+
+test("splits reference blocks before ReactMarkdown and renders a collapsed safe quote", async () => {
+  const source = await import("node:fs/promises").then((fs) => fs.readFile(new URL("./MarkdownBody.tsx", import.meta.url), "utf8"));
+  assert.match(source, /splitSessionReferenceSegments\(children\)/);
+  assert.match(source, /segment\.kind === "reference"/);
+  assert.match(source, /<SessionReferenceBlock/);
+  assert.match(source, /normalizeDisplayMath\(segment\.text\)/);
+  const id = "12345678-1234-1234-1234-123456789abc";
+  const markdown = `Before **bold**\n\n<session-reference title="Old &amp; chat" id="${id}" path="/tmp/chat" messages="4" omitted="2">\nuser: &lt;script&gt;\n<script>alert(1)</script>\n</session-reference>\n\nAfter`;
+  const html = renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(MarkdownBody, null, markdown)));
+  assert.match(html, /<strong>bold<\/strong>/);
+  assert.match(html, /<details[^>]*>/);
+  assert.doesNotMatch(html, /<details[^>]*\sopen/);
+  assert.match(html, new RegExp(`href="/\\?session=${id}"`));
+  assert.match(html, /Old &amp; chat/);
+  assert.match(html, /4 messages/);
+  assert.match(html, /2 omitted/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<session-reference|<script>/);
+  assert.match(html, /<p>After<\/p>/);
 });

@@ -3,6 +3,8 @@ import {
   isBase64ImageWithinLimits,
 } from "./image-attachments";
 
+import { canAddSessionReference, type SessionReferenceTarget } from "./session-reference-target";
+
 export interface ChatDraftImage {
   data: string;
   mimeType: string;
@@ -11,6 +13,7 @@ export interface ChatDraftImage {
 export interface ChatDraft {
   value: string;
   images: ChatDraftImage[];
+  sessionReferences?: SessionReferenceTarget[];
 }
 
 const drafts = new Map<string, ChatDraft>();
@@ -19,11 +22,12 @@ function cloneDraft(draft: ChatDraft): ChatDraft {
   return {
     value: draft.value,
     images: draft.images.map((image) => ({ ...image })),
+    ...(draft.sessionReferences?.length ? { sessionReferences: draft.sessionReferences.map((target) => ({ ...target })) } : {}),
   };
 }
 
 function isEmptyDraft(draft: ChatDraft): boolean {
-  return !draft.value && draft.images.length === 0;
+  return !draft.value && draft.images.length === 0 && !draft.sessionReferences?.length;
 }
 
 export function getDraft(key: string): ChatDraft | null {
@@ -54,6 +58,7 @@ export function mergeRestoredSubmissionDraft(
   submittedImages: ChatDraftImage[] | undefined,
   currentText: string,
   currentImages: ChatDraftImage[],
+  sessionReferences?: SessionReferenceTarget[],
 ): ChatDraft {
   const images = [...(submittedImages ?? []), ...currentImages]
     .filter(isBase64ImageWithinLimits)
@@ -63,6 +68,7 @@ export function mergeRestoredSubmissionDraft(
   return {
     value: mergeRestoredSubmissionText(submittedText, currentText),
     images,
+    ...(sessionReferences?.length ? { sessionReferences: sessionReferences.map((target) => ({ ...target })) } : {}),
   };
 }
 
@@ -77,6 +83,7 @@ export function restoreDraftSubmission(
     images,
     current.value,
     current.images,
+    current.sessionReferences,
   );
   setDraft(key, restored);
   return restored;
@@ -97,8 +104,12 @@ export function rekeyDraft(
   clearDraft(previousKey);
   if (!previous) return next;
 
+  const references = [...(previous.sessionReferences ?? [])];
+  for (const target of next?.sessionReferences ?? []) {
+    if (canAddSessionReference(references, target.id)) references.push(target);
+  }
   const merged = next
-    ? mergeRestoredSubmissionDraft(next.value, next.images, previous.value, previous.images)
+    ? mergeRestoredSubmissionDraft(next.value, next.images, previous.value, previous.images, references)
     : previous;
   setDraft(nextKey, merged);
   return cloneDraft(merged);

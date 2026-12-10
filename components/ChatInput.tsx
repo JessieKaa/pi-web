@@ -26,7 +26,11 @@ import {
 } from "lucide-react";
 import type { BuiltinSlashCommandResult, CompactResultInfo, QueuedMessages, SlashCommandInfo } from "@/hooks/useAgentSession";
 import type { SkillsResponse } from "@/lib/api-types";
-import type { TextContent, UserMessage } from "@/lib/types";
+import type { SessionInfo, TextContent, UserMessage } from "@/lib/types";
+import {
+  canAddSessionReference, MAX_SESSION_REFERENCES, referenceTitle, withSessionReferences,
+  type SessionReferenceTarget,
+} from "@/lib/session-reference-target";
 import {
   clearDraft,
   getDraft,
@@ -716,6 +720,31 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [slashMenuOpen, setSlashMenuOpen] = useState(false);
   const [slashActiveIndex, setSlashActiveIndex] = useState(0);
   const [slashMenuMaxHeight, setSlashMenuMaxHeight] = useState<number | null>(null);
+  const [sessionReferences, setSessionReferences] = useState<SessionReferenceTarget[]>(() => (
+    draftKey ? getDraft(draftKey)?.sessionReferences ?? [] : []
+  ));
+  const referenceShellConflict = bashMode && sessionReferences.length > 0;
+  const sessionReferencesRef = useRef(sessionReferences);
+  sessionReferencesRef.current = sessionReferences;
+  const [hashCaret, setHashCaret] = useState<number | null>(null);
+  const hashMatch = !compact && !bashMode
+    ? /(?:^|\s)#([^\s#]*)$/.exec(value.slice(0, hashCaret ?? value.length))
+    : null;
+  const hashQuery = hashMatch ? { query: hashMatch[1], start: hashMatch.index + hashMatch[0].indexOf("#") } : null;
+  const hashKey = hashQuery ? `${hashQuery.start}:${hashQuery.query}` : null;
+  const [hashMenuOpen, setHashMenuOpen] = useState(false);
+  const [hashActiveIndex, setHashActiveIndex] = useState(0);
+  const [hashMenuMaxHeight, setHashMenuMaxHeight] = useState<number | null>(null);
+  const hashMenuRef = useRef<HTMLDivElement>(null);
+  const hashItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const sessionsRequestedRef = useRef(false);
+  const [referenceSessions, setReferenceSessions] = useState<SessionInfo[]>([]);
+  const [referenceSessionsLoading, setReferenceSessionsLoading] = useState(false);
+  const [referenceSessionsError, setReferenceSessionsError] = useState(false);
+  const hashMatches = referenceSessions.filter((session) => (
+    canAddSessionReference(sessionReferences, session.id)
+    && `${session.name ?? ""} ${session.firstMessage} ${session.cwd}`.toLocaleLowerCase().includes(hashQuery?.query.toLocaleLowerCase() ?? "")
+  )).slice(0, 8);
   const [atQuery, setAtQuery] = useState<AtQueryMatch | null>(null);
   const [atMenuOpen, setAtMenuOpen] = useState(false);
   const [atActiveIndex, setAtActiveIndex] = useState(0);
@@ -825,9 +854,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       const currentDraft = {
         value: valueRef.current,
         images: attachedImagesRef.current.map(imageToDraftImage),
+        sessionReferences: sessionReferencesRef.current,
       };
       const moved = rekeyStoredDraft(previousKey, nextKey, currentDraft) ?? { value: "", images: [] };
       const unchanged = moved.value === currentDraft.value
+        && JSON.stringify(moved.sessionReferences ?? []) === JSON.stringify(currentDraft.sessionReferences)
         && moved.images.length === currentDraft.images.length
         && moved.images.every((image, index) => (
           image.data === currentDraft.images[index]?.data
@@ -840,6 +871,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       valueRef.current = moved.value;
       attachedImagesRef.current = movedImages;
       setValue(moved.value);
+      sessionReferencesRef.current = moved.sessionReferences ?? [];
+      setSessionReferences(sessionReferencesRef.current);
       setAttachedImages((current) => {
         current.forEach(revokeImagePreview);
         return movedImages;
@@ -866,6 +899,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         targetsCurrentComposer
           ? attachedImagesRef.current.map(imageToDraftImage)
           : (storedDraft?.images ?? []),
+        targetsCurrentComposer ? sessionReferencesRef.current : storedDraft?.sessionReferences,
       );
       // The first optimistic message switches ChatWindow out of its empty-state
       // layout and remounts this component. Persist synchronously so recovery is
@@ -1000,6 +1034,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   const clearInput = useCallback(() => {
     valueRef.current = "";
+    sessionReferencesRef.current = [];
+    setSessionReferences([]);
+    setHashMenuOpen(false);
+    setHashCaret(null);
     setValue("");
     setAtQuery(null);
     setHistoryMenuOpen(false);
@@ -1016,8 +1054,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     setDraft(draftKey, {
       value,
       images: attachedImages.map(imageToDraftImage),
+      sessionReferences,
     });
-  }, [attachedImages, draftKey, value]);
+  }, [attachedImages, draftKey, value, sessionReferences]);
 
   useEffect(() => {
     const previousDraftKey = draftKeyRef.current;
@@ -1027,6 +1066,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       setDraft(previousDraftKey, {
         value: valueRef.current,
         images: attachedImagesRef.current.map(imageToDraftImage),
+        sessionReferences: sessionReferencesRef.current,
       });
     }
 
@@ -1037,6 +1077,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     valueRef.current = nextValue;
     attachedImagesRef.current = nextImages;
     setValue(nextValue);
+    sessionReferencesRef.current = draft?.sessionReferences ?? [];
+    setSessionReferences(sessionReferencesRef.current);
+    setHashCaret(null);
+    setHashMenuOpen(false);
     setAtQuery(null);
     setHistoryMenuOpen(false);
     setAttachedImages((prev) => {
@@ -1063,9 +1107,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   }, [isStreaming]);
 
   const handleSend = useCallback(async () => {
-    const msg = value.trim();
+    const msg = withSessionReferences(value.trim(), sessionReferences);
     if (!msg && !attachedImages.length) return;
     if (isStreaming || builtinCommandPending) return;
+    if (referenceShellConflict) return;
     onAudioUnlock?.();
     if (!attachedImages.length && msg.startsWith("/") && onBuiltinCommand) {
       setBuiltinCommandPending(true);
@@ -1087,7 +1132,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     }
     clearInput();
     onSend(msg, attachedImages.length ? attachedImages : undefined);
-  }, [value, attachedImages, isStreaming, builtinCommandPending, onBuiltinCommand, onSend, clearInput, onAudioUnlock]);
+  }, [value, sessionReferences, attachedImages, isStreaming, builtinCommandPending, onBuiltinCommand, onSend, clearInput, onAudioUnlock, referenceShellConflict]);
 
   const slashQuery = !compact && value.startsWith("/") && !/\s/.test(value.slice(1))
     ? value.slice(1).toLowerCase()
@@ -1119,10 +1164,63 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     ? t(slashQuery ? "chat.match" : "chat.command")
     : t(slashQuery ? "chat.matches" : "chat.commands", { count: filteredSlashCommands.length });
 
+  // ── # session autocomplete (catalogue fetched once, only on first use) ────
+  useEffect(() => {
+    setHashMenuOpen(hashKey !== null);
+    setHashActiveIndex(0);
+  }, [hashKey]);
+
+  const hashTokenActive = hashQuery !== null;
+  useEffect(() => {
+    if (!hashTokenActive || sessionsRequestedRef.current) return;
+    sessionsRequestedRef.current = true;
+    setReferenceSessionsLoading(true);
+    fetch("/api/sessions")
+      .then((response) => {
+        if (!response.ok) throw new Error("Session list unavailable");
+        return response.json() as Promise<{ sessions: SessionInfo[] }>;
+      })
+      .then((data) => setReferenceSessions(data.sessions ?? []))
+      .catch(() => setReferenceSessionsError(true))
+      .finally(() => setReferenceSessionsLoading(false));
+  }, [hashTokenActive]);
+
+  useEffect(() => {
+    if (!hashMenuOpen) return;
+    const menu = hashMenuRef.current;
+    if (!menu) return;
+    return subscribeUpwardMenuMaxHeight(menu, setHashMenuMaxHeight);
+  }, [hashMenuOpen]);
+
+  useEffect(() => {
+    setHashActiveIndex((index) => Math.min(index, Math.max(0, hashMatches.length - 1)));
+  }, [hashMatches.length]);
+
+  useEffect(() => {
+    if (hashMenuOpen) hashItemRefs.current[hashActiveIndex]?.scrollIntoView({ block: "nearest" });
+  }, [hashActiveIndex, hashMenuOpen]);
+
+  const applySessionCompletion = useCallback((session: SessionInfo) => {
+    if (!hashQuery || !canAddSessionReference(sessionReferences, session.id)) return;
+    const target = { id: session.id, title: session.name || session.firstMessage || session.id.slice(0, 8), cwd: session.cwd, modified: session.modified };
+    setSessionReferences((current) => canAddSessionReference(current, target.id) ? [...current, target] : current);
+    const cursor = textareaRef.current?.selectionStart ?? value.length;
+    const nextValue = value.slice(0, hashQuery.start) + value.slice(cursor);
+    valueRef.current = nextValue;
+    setValue(nextValue);
+    setHashCaret(hashQuery.start);
+    setHashMenuOpen(false);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+      textareaRef.current?.setSelectionRange(hashQuery.start, hashQuery.start);
+    });
+  }, [hashQuery, sessionReferences, value]);
+
   // ── @ file autocomplete ──────────────────────────────────────────────────
   // Recomputed from the text before the caret on every change/caret move.
   // Disabled entirely when there is no cwd (new session without a directory).
   const updateAtQuery = useCallback((text: string, cursor: number | null) => {
+    setHashCaret(cursor ?? text.length);
     if (!cwd) {
       setAtQuery(null);
       return;
@@ -1307,7 +1405,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
    * interject — pi executes extension commands immediately and cannot queue them.
    */
   const sendQueued = useCallback((accelerated: boolean) => {
-    const msg = value.trim();
+    if (referenceShellConflict) return;
+    const msg = withSessionReferences(value.trim(), sessionReferences);
     if (!msg && !attachedImages.length) return;
     onAudioUnlock?.();
     const images = attachedImages.length ? attachedImages : undefined;
@@ -1324,7 +1423,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       clearInput();
       onFollowUp(msg, images);
     }
-  }, [value, attachedImages, onPromptWithStreamingBehavior, onSteer, onFollowUp, clearInput, onAudioUnlock]);
+  }, [value, attachedImages, onPromptWithStreamingBehavior, onSteer, onFollowUp, clearInput, onAudioUnlock, sessionReferences, referenceShellConflict]);
 
   // DSH queue strip data: steering items first (pi drains them first), then follow-ups.
   const queueItems: QueueDockItem[] = React.useMemo(() => [
@@ -1334,7 +1433,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   // Empty-draft Cmd/Ctrl+Enter flushes the whole queue into the running turn.
   const canSteerQueue = isStreaming && (onSteer || onFollowUp)
-    && value.trim() === "" && attachedImages.length === 0
+    && value.trim() === "" && attachedImages.length === 0 && sessionReferences.length === 0
     && queueItems.length > 0 && onSteerAllQueued !== undefined;
 
   const handleQueueRemove = useCallback((item: QueueDockItem) => {
@@ -1500,6 +1599,25 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }
       }
 
+      // # session menu — do not steal IME candidate keys.
+      if (hashMenuOpen && hashQuery !== null && !isComposing) {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          setHashActiveIndex((index) => cycleListIndex(index, e.key === "ArrowDown" ? 1 : -1, hashMatches.length));
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setHashMenuOpen(false);
+          return;
+        }
+        if ((e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) && hashMatches[hashActiveIndex]) {
+          e.preventDefault();
+          applySessionCompletion(hashMatches[hashActiveIndex]);
+          return;
+        }
+      }
+
       // @ file menu — skip while composing so IME candidate navigation
       // (arrows/Enter/Tab) is never intercepted.
       if (atMenuOpen && atQuery !== null && !isComposing) {
@@ -1558,7 +1676,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }
       }
     },
-    [isMobile, isStreaming, onSteer, onFollowUp, onAbort, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, value, canSteerQueue, onSteerAllQueued]
+    [isMobile, isStreaming, onSteer, onFollowUp, onAbort, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, value, canSteerQueue, onSteerAllQueued, hashMenuOpen, hashQuery, hashMatches, hashActiveIndex, applySessionCompletion]
   );
 
   const handleInput = useCallback(() => {
@@ -1779,6 +1897,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       }
       if (historyMenuRef.current && !historyMenuRef.current.contains(e.target as Node) && !textareaRef.current?.contains(e.target as Node)) {
         setHistoryMenuOpen(false);
+      }
+      if (hashMenuRef.current && !hashMenuRef.current.contains(e.target as Node) && !textareaRef.current?.contains(e.target as Node)) {
+        setHashMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", handler);
@@ -2133,6 +2254,39 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               </div>
             </div>
           )}
+          {hashMenuOpen && hashQuery !== null && (
+            <div
+              ref={hashMenuRef}
+              data-session-reference-menu=""
+              role="listbox"
+              aria-label={t("sessionReference.sessions")}
+              style={{ position: "absolute", left: 0, right: 0, bottom: "calc(100% + 8px)", zIndex: 120, background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 8, padding: 4, overflowY: "auto", maxHeight: hashMenuMaxHeight === null ? "min(48vh, 400px)" : `min(48vh, 400px, ${hashMenuMaxHeight}px)` }}
+            >
+              <div style={{ padding: "6px 8px", color: "var(--text-dim)", fontSize: "var(--text-meta)" }}>
+                {t("sessionReference.sessions")} · {t("chat.tabEnter")}
+              </div>
+              {referenceSessionsLoading || referenceSessionsError || !hashMatches.length ? (
+                <div role="status" style={{ padding: "6px 8px", color: "var(--text-dim)", fontSize: "var(--text-meta)" }}>
+                  {t(referenceSessionsLoading ? "sessionReference.loading" : referenceSessionsError ? "sessionReference.loadError" : sessionReferences.length >= MAX_SESSION_REFERENCES ? "sessionReference.limit" : "sessionReference.noMatches")}
+                </div>
+              ) : hashMatches.map((session, index) => (
+                <button
+                  key={session.id}
+                  ref={(node) => { hashItemRefs.current[index] = node; }}
+                  type="button"
+                  role="option"
+                  aria-selected={index === hashActiveIndex}
+                  onMouseDown={(event) => { event.preventDefault(); applySessionCompletion(session); }}
+                  onClick={() => applySessionCompletion(session)}
+                  onMouseEnter={() => setHashActiveIndex(index)}
+                  style={{ display: "block", width: "100%", padding: "6px 8px", border: "none", borderRadius: 6, background: index === hashActiveIndex ? "var(--bg-selected)" : "none", color: "var(--text)", textAlign: "left", cursor: "pointer" }}
+                >
+                  <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{referenceTitle({ id: session.id, title: session.name || session.firstMessage })}</div>
+                  <div style={{ color: "var(--text-dim)", fontSize: "var(--text-meta)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.cwd}</div>
+                </button>
+              ))}
+            </div>
+          )}
           {atMenuOpen && atQuery !== null && (() => {
             const indexLoading = fileIndexLoading && (!fileIndex || fileIndex.cwd !== cwd);
              const matchCountLabel = atMatches.length === 1 ? t("chat.match") : t("chat.matches", { count: atMatches.length });
@@ -2263,6 +2417,21 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               <span className="composer-workspace-hint-label">{workspaceHint}</span>
             </div>
           ) : null}
+          {sessionReferences.length > 0 && (
+            <div data-session-reference-chips="" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {sessionReferences.map((target) => (
+                <span key={target.id} title={target.cwd} style={{ display: "inline-flex", alignItems: "center", gap: 4, maxWidth: "100%", border: "1px solid var(--border)", borderRadius: 6, padding: "3px 6px", color: "var(--text-muted)", fontSize: "var(--text-meta)" }}>
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}># {referenceTitle(target)}</span>
+                  <button type="button" aria-label={t("sessionReference.remove", { title: referenceTitle(target) })} onClick={() => setSessionReferences((current) => current.filter(({ id }) => id !== target.id))} style={{ display: "flex", background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: 2 }}><X size={12} /></button>
+                </span>
+              ))}
+            </div>
+          )}
+          {referenceShellConflict && (
+            <div role="alert" style={{ color: "var(--text-muted)", fontSize: "var(--text-meta)" }}>
+              {t("sessionReference.shellUnsupported")}
+            </div>
+          )}
           <textarea
             ref={textareaRef}
             value={value}
@@ -2291,7 +2460,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             aria-label={compact ? t("chat.quoteQuestion") : t("chat.composerLabel")}
             placeholder={
               isStreaming && (onSteer || onFollowUp)
-                ? ((value.trim() || attachedImages.length)
+                ? ((value.trim() || attachedImages.length || sessionReferences.length)
                   ? t(isMobile ? "chat.runningDraftPlaceholderMobile" : "chat.runningDraftPlaceholder")
                   : queueItems.length > 0
                     ? t("chat.interjectAllPlaceholder")
@@ -2672,10 +2841,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
               {/* Running + draft: filled arrow interjects. Desktop Enter queues;
                   mobile has no Enter-to-send, so show ListPlus to queue. */}
-              {isMobile && (value.trim() || attachedImages.length) && onFollowUp ? (
+              {isMobile && (value.trim() || attachedImages.length || sessionReferences.length) && onFollowUp ? (
                 <button
                   className="composer-icon-hit"
                   onClick={() => sendQueued(false)}
+                  disabled={referenceShellConflict}
                   title={t("chat.queueTitleMobile")}
                   aria-label={t("chat.queue")}
                   style={{
@@ -2688,10 +2858,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   <ListPlus size={14} strokeWidth={2.2} aria-hidden="true" />
                 </button>
               ) : null}
-              {(value.trim() || attachedImages.length) && onSteer ? (
+              {(value.trim() || attachedImages.length || sessionReferences.length) && onSteer ? (
                 <button
                   className="composer-icon-hit"
                   onClick={() => sendQueued(true)}
+                  disabled={referenceShellConflict}
                   title={t(isMobile ? "chat.interjectTitleMobile" : "chat.interjectTitle")}
                   aria-label={t("chat.interject")}
                   style={roundComposerButton}
@@ -2726,17 +2897,17 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             <button
               className="composer-icon-hit"
               onClick={handleSend}
-              disabled={!value.trim() && !attachedImages.length}
+              disabled={referenceShellConflict || (!value.trim() && !attachedImages.length && !sessionReferences.length)}
               style={{
                 flexShrink: 0,
                 display: "flex", alignItems: "center", justifyContent: "center",
                 width: 28, height: 28,
                 padding: 0,
-                background: (value.trim() || attachedImages.length) ? "var(--text)" : "var(--bg-panel)",
+                background: (value.trim() || attachedImages.length || sessionReferences.length) ? "var(--text)" : "var(--bg-panel)",
                 border: "none",
                 borderRadius: 999,
-                color: (value.trim() || attachedImages.length) ? "var(--bg)" : "var(--text-dim)",
-                cursor: (value.trim() || attachedImages.length) ? "pointer" : "not-allowed",
+                color: (value.trim() || attachedImages.length || sessionReferences.length) ? "var(--bg)" : "var(--text-dim)",
+                cursor: (value.trim() || attachedImages.length || sessionReferences.length) ? "pointer" : "not-allowed",
                 transition: "background 0.15s, color 0.15s",
               }}
               title={t("chat.send")}
@@ -2750,7 +2921,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           <button
             type="button"
             onClick={handleSend}
-            disabled={!value.trim()}
+            disabled={referenceShellConflict || (!value.trim() && !sessionReferences.length)}
           >
             {t("chat.send")}
           </button>
