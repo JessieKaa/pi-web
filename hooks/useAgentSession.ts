@@ -2673,6 +2673,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setSystemPrompt(null);
       setExtensionStatuses([]);
       setExtensionWidgets([]);
+      setExtensionDialogQueue([]);
+      setExtensionCustomUi(null);
       setQueuedMessages({ steering: [], followUp: [] });
       setActiveToolResults([]);
       setForkingEntryId(null);

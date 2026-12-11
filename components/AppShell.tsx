@@ -2400,7 +2400,7 @@ export function AppShell() {
               ) : null}
               <div className="relative min-h-0 flex-1">
               <ChatWindow
-              key={sessionKey}
+              key={`${sessionKey}:${selectedSession?.id ?? newSessionDraftKey ?? "new"}`}
               session={selectedSession}
               sessionRunning={childSelected ? false : Boolean(selectedSession && runningSessionIds.has(selectedSession.id))}
               newSessionCwd={effectiveNewSessionCwd}

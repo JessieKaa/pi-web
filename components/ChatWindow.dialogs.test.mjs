@@ -3,12 +3,14 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const source = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
+const appShellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 const permissionSource = await readFile(new URL("./ExtensionPermissionBar.tsx", import.meta.url), "utf8");
 const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
 
 test("standard extension requests use the session-scoped permission bar", () => {
   assert.match(source, /<ExtensionPermissionBar[\s\S]*?request=\{extensionDialog\}/);
   assert.doesNotMatch(source, /function ExtensionDialog\(/);
+  assert.match(appShellSource, /key=\{`\$\{sessionKey\}:\$\{selectedSession\?\.id \?\? newSessionDraftKey \?\? "new"\}`\}/);
   assert.match(permissionSource, /role="alertdialog"/);
   assert.match(permissionSource, /aria-modal="false"/);
   assert.doesNotMatch(permissionSource, /createPortal/);
