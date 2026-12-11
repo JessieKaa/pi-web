@@ -32,11 +32,12 @@ test("inline permission Escape cancels the focused request once", () => {
   assert.match(permissionSource, /cancelledRef\.current/);
 });
 
-test("select options are dense rows scoped to the chat column", () => {
+test("select options are vertical rows in a bounded chat card", () => {
   assert.match(permissionSource, /className="codex-inline-permission-options"/);
   assert.match(permissionSource, /className="codex-inline-permission-option"/);
   assert.match(permissionSource, /className="codex-inline-permission-option-key"/);
-  assert.match(styles, /\.codex-inline-permission\s*\{[\s\S]*?position:\s*absolute;/);
+  assert.match(styles, /\.codex-inline-permission\s*\{[\s\S]*?position:\s*absolute;[\s\S]*?max-width:\s*640px;/);
+  assert.match(styles, /\.codex-inline-permission-options\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0, 1fr\);/);
   assert.match(styles, /\.codex-inline-permission-option\s*\{[\s\S]*?min-height:\s*34px;/);
 });
 

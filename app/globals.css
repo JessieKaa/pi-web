@@ -159,9 +159,12 @@ html.dark .codex-dialog-error { color: var(--error); }
 .codex-dialog-options { display: grid; gap: 5px; }
 .codex-inline-permission {
   position: absolute;
-  left: 12px;
-  right: 12px;
+  left: 50%;
+  right: auto;
   bottom: 12px;
+  width: calc(100% - 24px);
+  max-width: 640px;
+  transform: translateX(-50%);
   z-index: 30;
   display: flex;
   flex-direction: column;
@@ -182,7 +185,7 @@ html.dark .codex-dialog-error { color: var(--error); }
 .codex-inline-permission-close:hover { color: var(--text); background: var(--bg-hover); }
 .codex-inline-permission-details { max-height: 120px; overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; color: var(--text-muted); background: var(--bg); font: var(--text-meta)/var(--leading-prose) var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .codex-inline-permission-message { white-space: pre-wrap; }
-.codex-inline-permission-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; }
+.codex-inline-permission-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .codex-inline-permission-option { min-height: 34px; padding: 0 10px; display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--bg); font: inherit; cursor: pointer; }
 .codex-inline-permission-option:hover { background: var(--bg-hover); }
 .codex-inline-permission-option-key { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; color: var(--text-dim); background: var(--bg-hover); font: var(--text-meta) var(--font-mono); }
