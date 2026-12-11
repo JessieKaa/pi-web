@@ -2943,6 +2943,11 @@ html.dark .settings-inline-success { color: var(--ok); }
   gap: 10px;
 }
 
+.settings-password-stack .settings-segmented {
+  align-self: flex-start;
+  flex: 0 0 auto;
+}
+
 .settings-host-chips {
   display: flex;
   flex-wrap: wrap;

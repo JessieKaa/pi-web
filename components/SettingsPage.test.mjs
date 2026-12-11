@@ -295,3 +295,7 @@ test("general settings own the upload destination choice", () => {
     assert.ok(messagesZh.includes(`"${key}":`), key);
   }
 });
+
+test("stacked segmented settings hug their options", () => {
+  assert.match(styles, /\.settings-password-stack\s+\.settings-segmented\s*\{[\s\S]*?align-self:\s*flex-start;[\s\S]*?flex:\s*0 0 auto;/);
+});
