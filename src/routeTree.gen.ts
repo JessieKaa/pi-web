@@ -18,6 +18,7 @@ import { Route as ApiImageResizeRouteImport } from './routes/api/image-resize'
 import { Route as ApiMcpRouteImport } from './routes/api/mcp'
 import { Route as ApiModelsRouteImport } from './routes/api/models'
 import { Route as ApiModelsConfigRouteImport } from './routes/api/models-config'
+import { Route as ApiNewTaskCwdRouteImport } from './routes/api/new-task-cwd'
 import { Route as ApiPluginsRouteImport } from './routes/api/plugins'
 import { Route as ApiProjectGroupsRouteImport } from './routes/api/project-groups'
 import { Route as ApiProjectTrustRouteImport } from './routes/api/project-trust'
@@ -110,6 +111,11 @@ const ApiModelsRoute = ApiModelsRouteImport.update({
 const ApiModelsConfigRoute = ApiModelsConfigRouteImport.update({
   id: '/api/models-config',
   path: '/api/models-config',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiNewTaskCwdRoute = ApiNewTaskCwdRouteImport.update({
+  id: '/api/new-task-cwd',
+  path: '/api/new-task-cwd',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPluginsRoute = ApiPluginsRouteImport.update({
@@ -367,6 +373,7 @@ export interface FileRoutesByFullPath {
   '/api/mcp': typeof ApiMcpRoute
   '/api/models': typeof ApiModelsRouteWithChildren
   '/api/models-config': typeof ApiModelsConfigRouteWithChildren
+  '/api/new-task-cwd': typeof ApiNewTaskCwdRoute
   '/api/plugins': typeof ApiPluginsRoute
   '/api/project-groups': typeof ApiProjectGroupsRoute
   '/api/project-trust': typeof ApiProjectTrustRoute
@@ -426,6 +433,7 @@ export interface FileRoutesByTo {
   '/api/mcp': typeof ApiMcpRoute
   '/api/models': typeof ApiModelsRouteWithChildren
   '/api/models-config': typeof ApiModelsConfigRouteWithChildren
+  '/api/new-task-cwd': typeof ApiNewTaskCwdRoute
   '/api/plugins': typeof ApiPluginsRoute
   '/api/project-groups': typeof ApiProjectGroupsRoute
   '/api/project-trust': typeof ApiProjectTrustRoute
@@ -486,6 +494,7 @@ export interface FileRoutesById {
   '/api/mcp': typeof ApiMcpRoute
   '/api/models': typeof ApiModelsRouteWithChildren
   '/api/models-config': typeof ApiModelsConfigRouteWithChildren
+  '/api/new-task-cwd': typeof ApiNewTaskCwdRoute
   '/api/plugins': typeof ApiPluginsRoute
   '/api/project-groups': typeof ApiProjectGroupsRoute
   '/api/project-trust': typeof ApiProjectTrustRoute
@@ -547,6 +556,7 @@ export interface FileRouteTypes {
     | '/api/mcp'
     | '/api/models'
     | '/api/models-config'
+    | '/api/new-task-cwd'
     | '/api/plugins'
     | '/api/project-groups'
     | '/api/project-trust'
@@ -606,6 +616,7 @@ export interface FileRouteTypes {
     | '/api/mcp'
     | '/api/models'
     | '/api/models-config'
+    | '/api/new-task-cwd'
     | '/api/plugins'
     | '/api/project-groups'
     | '/api/project-trust'
@@ -665,6 +676,7 @@ export interface FileRouteTypes {
     | '/api/mcp'
     | '/api/models'
     | '/api/models-config'
+    | '/api/new-task-cwd'
     | '/api/plugins'
     | '/api/project-groups'
     | '/api/project-trust'
@@ -725,6 +737,7 @@ export interface RootRouteChildren {
   ApiMcpRoute: typeof ApiMcpRoute
   ApiModelsRoute: typeof ApiModelsRouteWithChildren
   ApiModelsConfigRoute: typeof ApiModelsConfigRouteWithChildren
+  ApiNewTaskCwdRoute: typeof ApiNewTaskCwdRoute
   ApiPluginsRoute: typeof ApiPluginsRoute
   ApiProjectGroupsRoute: typeof ApiProjectGroupsRoute
   ApiProjectTrustRoute: typeof ApiProjectTrustRoute
@@ -819,6 +832,13 @@ declare module '@tanstack/react-router' {
       path: '/api/models-config'
       fullPath: '/api/models-config'
       preLoaderRoute: typeof ApiModelsConfigRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/new-task-cwd': {
+      id: '/api/new-task-cwd'
+      path: '/api/new-task-cwd'
+      fullPath: '/api/new-task-cwd'
+      preLoaderRoute: typeof ApiNewTaskCwdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/plugins': {
@@ -1280,6 +1300,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMcpRoute: ApiMcpRoute,
   ApiModelsRoute: ApiModelsRouteWithChildren,
   ApiModelsConfigRoute: ApiModelsConfigRouteWithChildren,
+  ApiNewTaskCwdRoute: ApiNewTaskCwdRoute,
   ApiPluginsRoute: ApiPluginsRoute,
   ApiProjectGroupsRoute: ApiProjectGroupsRoute,
   ApiProjectTrustRoute: ApiProjectTrustRoute,

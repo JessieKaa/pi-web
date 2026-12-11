@@ -55,6 +55,8 @@ import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { useAudio } from "@/hooks/useAudio";
 import { useSessionFlags } from "@/hooks/useSessionFlags";
+import { useNewTaskCwd } from "@/hooks/useNewTaskCwd";
+import { resolveNewTaskCwd } from "@/lib/new-task-cwd";
 import { useTokenSpeedPreference } from "@/hooks/useTokenSpeedPreference";
 import { copyText } from "@/lib/clipboard";
 import { getFileName } from "@/lib/file-paths";
@@ -112,6 +114,7 @@ export function AppShell() {
   // is not mounted. ChatWindow receives the audio callbacks as props.
   const { soundEnabled, onSoundToggle, playDoneSound, unlockAudio, soundEnabledRef } = useAudio();
   const sessionFlags = useSessionFlags();
+  const newTaskCwd = useNewTaskCwd();
   const { tokenSpeedEnabled, onTokenSpeedToggle } = useTokenSpeedPreference();
   const [quoteSelectionEnabled, setQuoteSelectionEnabled] = useState(false);
   useEffect(() => {
@@ -935,9 +938,27 @@ export function AppShell() {
     });
   }, [invalidateWorkspaceRestore, navigate, isMobile]);
 
+  const startNewTask = useCallback(async ({ selectedCwd, firstProjectCwd }: { selectedCwd?: string | null; firstProjectCwd?: string | null }) => {
+    const cwd = resolveNewTaskCwd({
+      preference: newTaskCwd.preference,
+      selectedCwd: selectedCwd || undefined,
+      firstProjectCwd: firstProjectCwd || undefined,
+      activeCwd,
+    });
+    if (!cwd) return;
+    try {
+      const response = await fetch("/api/cwd/validate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cwd }) });
+      const data = await response.json();
+      if (!response.ok || typeof data.cwd !== "string") throw new Error(data.error || `HTTP ${response.status}`);
+      handleNewSession(`new-${Date.now()}-${Math.random().toString(36).slice(2)}`, data.cwd);
+    } catch (error) {
+      window.alert(`${translate("settings.newTaskCwdError")}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }, [newTaskCwd.preference, activeCwd, handleNewSession, translate]);
+
   // Global keyboard shortcuts (handles Esc, Ctrl+Alt+N etc.)
   useGlobalKeyboardShortcuts({
-    onNewSession: (cwd: string) => handleNewSession(`kb-${Date.now()}`, cwd),
+    onNewSession: (cwd) => { void startNewTask({ selectedCwd: cwd }); },
     activeCwd,
   });
 
@@ -1353,7 +1374,8 @@ export function AppShell() {
       <CodexSidebar
         selectedSessionId={selectedRootId ?? selectedSession?.id ?? null}
         onSelectSession={handleSelectSession}
-        onNewSession={handleNewSession}
+        onNewTaskRequest={(selectedCwd, firstProjectCwd) => { void startNewTask({ selectedCwd, firstProjectCwd }); }}
+        hasNewTaskCwd={newTaskCwd.preference.mode !== "follow-selection" || Boolean(activeCwd)}
         initialSessionId={initialSessionId}
         starredIds={sessionFlags.starred}
         archivedIds={sessionFlags.archived}
@@ -2631,6 +2653,8 @@ export function AppShell() {
     {settingsOpen && (
       <Suspense fallback={null}>
         <SettingsPage
+        newTaskCwdPreference={newTaskCwd.preference}
+        onSaveNewTaskCwd={newTaskCwd.save}
         cwd={projectTrustCwd}
         sessionId={selectedSession?.id ?? null}
         themePreference={preference}

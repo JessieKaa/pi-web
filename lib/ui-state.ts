@@ -6,16 +6,17 @@ import lockfile from "proper-lockfile";
 import { writePrivateFileAtomicSync } from "./atomic-file";
 import { normalizeSessionFlags, type SessionFlags } from "./session-flags-core";
 import { normalizeProjectGroups, type ProjectGroups } from "./project-groups";
+import { normalizeNewTaskCwd, type NewTaskCwdPreference } from "./new-task-cwd";
 export type { SessionFlags } from "./session-flags-core";
 export type { ProjectGroup, ProjectGroups } from "./project-groups";
-export interface UiState { version: 1; sessionFlags: SessionFlags; projectGroups: ProjectGroups }
+export interface UiState { version: 1; sessionFlags: SessionFlags; projectGroups: ProjectGroups; newTaskCwd: NewTaskCwdPreference }
 export function getUiStatePath(agentDir = getAgentDir()): string { return join(agentDir, "pi-web-ui-state.json"); }
 /** Rotating copies of the store, so a bad write can always be undone. */
 export function getUiStateBackupDir(agentDir = getAgentDir()): string { return join(agentDir, "pi-web-backups"); }
 const MAX_UI_STATE_BACKUPS = 20;
 export function normalizeUiState(value: unknown): UiState {
   const record = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-  return { version: 1, sessionFlags: normalizeSessionFlags(record.sessionFlags), projectGroups: normalizeProjectGroups(record.projectGroups) };
+  return { version: 1, sessionFlags: normalizeSessionFlags(record.sessionFlags), projectGroups: normalizeProjectGroups(record.projectGroups), newTaskCwd: normalizeNewTaskCwd(record.newTaskCwd) };
 }
 
 function legacyPath(path: string): string {

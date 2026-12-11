@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/hooks/useI18n";
 import type { ThemePreference } from "@/hooks/useTheme";
+import type { NewTaskCwdMode, NewTaskCwdPreference } from "@/lib/new-task-cwd";
 import type { Locale, LocalePlugin } from "@/lib/i18n/types";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import { fetchJsonCached, tryFetchJsonCached } from "@/lib/api-cache";
@@ -91,6 +92,8 @@ const QUEUE_MODE_FIELDS = [
 ] as const;
 
 interface Props {
+  newTaskCwdPreference: NewTaskCwdPreference;
+  onSaveNewTaskCwd: (value: NewTaskCwdPreference) => Promise<NewTaskCwdPreference>;
   cwd: string | null;
   sessionId: string | null;
   themePreference: ThemePreference;
@@ -131,7 +134,47 @@ function SectionIcon({ section }: { section: SettingsSection }) {
   return <Icon size={16} strokeWidth={1.8} aria-hidden="true" />;
 }
 
+function NewTaskCwdSettings({ preference, save }: { preference: NewTaskCwdPreference; save: Props["onSaveNewTaskCwd"] }) {
+  const { t } = useI18n();
+  const [mode, setMode] = useState<NewTaskCwdMode>(preference.mode);
+  const [cwd, setCwd] = useState(preference.cwd ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const submit = async () => {
+    setBusy(true); setError(null); setSaved(false);
+    try {
+      let normalizedCwd: string | undefined;
+      if (mode !== "follow-selection") {
+        const response = await fetch("/api/cwd/validate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cwd }) });
+        const data = await response.json();
+        if (!response.ok || typeof data.cwd !== "string") throw new Error(data.error || `HTTP ${response.status}`);
+        normalizedCwd = data.cwd;
+      }
+      await save({ mode, cwd: normalizedCwd });
+      setSaved(true);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setBusy(false); }
+  };
+  return <section className="settings-form-section settings-form-section-stack">
+    <label className="settings-form-label" htmlFor="settings-new-task-mode"><div><strong>{t("settings.newTaskCwd")}</strong><span>{t("settings.newTaskCwdDescription")}</span></div></label>
+    <div className="settings-password-stack">
+      <select id="settings-new-task-mode" value={mode} disabled={busy} onChange={event => { setMode(event.target.value as NewTaskCwdMode); setSaved(false); }}>
+        <option value="follow-selection">{t("settings.newTaskCwdFollow")}</option>
+        <option value="configured">{t("settings.newTaskCwdConfigured")}</option>
+        <option value="configured-fallback">{t("settings.newTaskCwdFallback")}</option>
+      </select>
+      {mode !== "follow-selection" && <label><span>{t("settings.newTaskCwdPath")}</span><input value={cwd} disabled={busy} onChange={event => { setCwd(event.target.value); setSaved(false); }} /></label>}
+      <button type="button" className="settings-text-action" disabled={busy} onClick={() => void submit()}>{t("settings.newTaskCwdSave")}</button>
+      {saved && <span role="status">{t("settings.newTaskCwdSaved")}</span>}
+      {error && <div className="settings-inline-error" role="alert">{t("settings.newTaskCwdError")}: {error}</div>}
+    </div>
+  </section>;
+}
+
 export function SettingsPage({
+  newTaskCwdPreference,
+  onSaveNewTaskCwd,
   cwd,
   sessionId,
   themePreference,
@@ -563,6 +606,7 @@ export function SettingsPage({
           <SlidersHorizontal size={18} aria-hidden="true" />
           <div><h3>{t("settings.general")}</h3><p>{t("settings.generalDescription")}</p></div>
         </div>
+        <NewTaskCwdSettings key={`${newTaskCwdPreference.mode}:${newTaskCwdPreference.cwd ?? ""}`} preference={newTaskCwdPreference} save={onSaveNewTaskCwd} />
         <section className="settings-form-section">
           <div className="settings-form-label"><Sun size={16} aria-hidden="true" /><div><strong>{t("settings.appearance")}</strong><span>{t("settings.appearanceDescription")}</span></div></div>
           <div className="settings-segmented" role="radiogroup" aria-label={t("settings.appearance")}>

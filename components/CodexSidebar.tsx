@@ -35,6 +35,8 @@ interface Props {
   selectedSessionId: string | null;
   onSelectSession: (session: SessionInfo, isRestore?: boolean) => void;
   onNewSession?: (sessionId: string, cwd: string) => void;
+  onNewTaskRequest?: (selectedCwd: string | null, firstProjectCwd: string | null) => void;
+  hasNewTaskCwd?: boolean;
   initialSessionId?: string | null;
   /** Session flags are server-backed so every browser agrees on them. */
   starredIds: ReadonlySet<string>;
@@ -197,6 +199,8 @@ export function CodexSidebar({
   selectedSessionId,
   onSelectSession,
   onNewSession,
+  onNewTaskRequest,
+  hasNewTaskCwd = false,
   initialSessionId,
   starredIds,
   archivedIds,
@@ -688,10 +692,16 @@ export function CodexSidebar({
   }, [onNewSession]);
 
   const createNewTask = useCallback(() => {
-    const cwd = selectedCwd ?? activeProjects[0]?.path;
-    if (cwd) createSession(cwd);
+    const selected = selectedCwd ?? null;
+    const firstProject = activeProjects[0]?.path ?? null;
+    if (selected || firstProject) {
+      if (onNewTaskRequest) onNewTaskRequest(selected, firstProject);
+      else if (selected || firstProject) createSession(selected ?? firstProject!);
+      return;
+    }
+    if (hasNewTaskCwd || onNewTaskRequest) onNewTaskRequest?.(null, null);
     else setDirectoryPickerOpen(true);
-  }, [activeProjects, createSession, selectedCwd]);
+  }, [activeProjects, createSession, selectedCwd, hasNewTaskCwd, onNewTaskRequest]);
 
   const selectSession = useCallback((session: SessionInfo) => {
     setSelectedCwd(session.cwd);
