@@ -17,7 +17,6 @@ export const API_ROUTE_METHODS: Record<string, readonly string[]> = {
   "/api/agent/new": ["POST"],
   "/api/agent/running/events": ["GET"],
   "/api/agent/running": ["GET"],
-  "/api/app-update": ["GET"],
   "/api/auth/all-providers": ["GET"],
   "/api/auth/api-key/$provider": ["DELETE", "GET", "POST"],
   "/api/auth/login/$provider": ["GET", "POST"],

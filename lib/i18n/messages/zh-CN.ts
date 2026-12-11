@@ -120,7 +120,6 @@ export const zhCNLocale: LocalePlugin = {
     "remote.error.password_required": "只要配置了允许的主机名，就必须设置密码。",
     "remote.error.password_invalid": "密码长度必须在 12 到 256 个字符之间。",
     "remote.error.cannot_disable_password_remotely": "只能在本机清除密码。",
-    "appUpdate.releaseNotes": "Pi Web v{version} 可用，查看更新说明",
     "sidebar.hide": "隐藏侧边栏",
     "sidebar.show": "显示侧边栏",
     "sidebar.nav": "会话",

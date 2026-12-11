@@ -153,19 +153,6 @@ export async function smokeAllRoutes({ origin, authHeaders = {} }) {
     });
     await probe("GET", "/api/agent/running", [200]);
     await probe("GET", "/api/agent/running/events", [200], { expectAbort: true });
-    // The npm registry lookup is bounded at 5s server-side; give the probe room
-    // past that so a blackholed network reports 200-with-stale-version instead
-    // of a probe timeout.
-    // A reachable-but-failing registry (offline host, proxy, rate limit) is the
-    // route's documented 502, not a broken route — same contract as the catalog.
-    const updateStatus = await probeOptional("GET", "/api/app-update", [200, 502], {
-      signal: AbortSignal.timeout(UPSTREAM_PROBE_TIMEOUT_MS),
-    });
-    if (updateStatus === 502) {
-      envSkip("/api/app-update", "npm registry unreachable (502)");
-    } else if (updateStatus === null) {
-      envSkip("/api/app-update", "npm registry unreachable (probe timed out)");
-    }
     await probe("GET", "/api/auth/all-providers", [200]);
     await probe("GET", "/api/auth/providers", [200]);
     await probe("GET", "/api/auth/api-key/openai", [200, 400]);

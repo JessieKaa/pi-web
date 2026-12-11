@@ -120,7 +120,6 @@ export const enLocale: LocalePlugin = {
     "remote.error.password_required": "A password is required while allowed hostnames are configured.",
     "remote.error.password_invalid": "Password must be 12–256 characters.",
     "remote.error.cannot_disable_password_remotely": "The password can only be cleared from localhost.",
-    "appUpdate.releaseNotes": "Pi Web v{version} is available. View release notes",
     "sidebar.hide": "Hide sidebar",
     "sidebar.show": "Show sidebar",
     "sidebar.nav": "Sessions",
