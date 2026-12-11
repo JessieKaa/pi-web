@@ -673,7 +673,7 @@ export function SettingsPage({
             <div><strong>{t("settings.chat")}</strong><span>{t("settings.queueModesDescription")}</span></div>
           </div>
           {QUEUE_MODE_FIELDS.map(({ field, label, description }) => (
-            <div key={field} className="settings-password-stack">
+            <div key={field} className="settings-password-stack settings-queue-mode-row">
               <div className="settings-form-label"><div><strong>{t(label)}</strong><span>{t(description)}</span></div></div>
               <div className="settings-segmented" role="radiogroup" aria-label={t(label)} aria-busy={queueModesSaving}>
                 {QUEUE_MODE_OPTIONS.map((mode) => (

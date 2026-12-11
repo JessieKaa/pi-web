@@ -296,6 +296,8 @@ test("general settings own the upload destination choice", () => {
   }
 });
 
-test("stacked segmented settings hug their options", () => {
-  assert.match(styles, /\.settings-password-stack\s+\.settings-segmented\s*\{[\s\S]*?align-self:\s*flex-start;[\s\S]*?flex:\s*0 0 auto;/);
+test("queue mode settings match the cache warming row layout", () => {
+  assert.match(settings, /className="settings-password-stack settings-queue-mode-row"/);
+  assert.match(styles, /\.settings-password-stack\.settings-queue-mode-row\s*\{[\s\S]*?flex-direction:\s*row;[\s\S]*?justify-content:\s*space-between;/);
+  assert.match(styles, /\.settings-password-stack\.settings-queue-mode-row\s+\.settings-segmented\s*\{[\s\S]*?flex:\s*0 0 auto;/);
 });

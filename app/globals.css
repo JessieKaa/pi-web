@@ -2943,8 +2943,15 @@ html.dark .settings-inline-success { color: var(--ok); }
   gap: 10px;
 }
 
-.settings-password-stack .settings-segmented {
-  align-self: flex-start;
+.settings-password-stack.settings-queue-mode-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.settings-password-stack.settings-queue-mode-row .settings-segmented {
   flex: 0 0 auto;
 }
 
@@ -3300,6 +3307,12 @@ html.dark .settings-inline-success { color: var(--ok); }
   .settings-project-path code {
     width: 100%;
     max-width: none;
+  }
+
+  .settings-password-stack.settings-queue-mode-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
   }
 
   .settings-segmented {
