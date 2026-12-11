@@ -58,6 +58,7 @@ import { useSessionFlags } from "@/hooks/useSessionFlags";
 import { useNewTaskCwd } from "@/hooks/useNewTaskCwd";
 import { resolveNewTaskCwd } from "@/lib/new-task-cwd";
 import { useTokenSpeedPreference } from "@/hooks/useTokenSpeedPreference";
+import { useSendKeyPreference } from "@/hooks/useSendKeyPreference";
 import { copyText } from "@/lib/clipboard";
 import { getFileName } from "@/lib/file-paths";
 import { buildAtMentionText, buildFileAtMentionsText, buildFileLineMentionText } from "@/lib/file-fuzzy";
@@ -116,6 +117,7 @@ export function AppShell() {
   const sessionFlags = useSessionFlags();
   const newTaskCwd = useNewTaskCwd();
   const { tokenSpeedEnabled, onTokenSpeedToggle } = useTokenSpeedPreference();
+  const { sendKeyMode, onSendKeyModeChange } = useSendKeyPreference();
   const [quoteSelectionEnabled, setQuoteSelectionEnabled] = useState(false);
   useEffect(() => {
     try {
@@ -2427,6 +2429,7 @@ export function AppShell() {
               sessionRunning={childSelected ? false : Boolean(selectedSession && runningSessionIds.has(selectedSession.id))}
               newSessionCwd={effectiveNewSessionCwd}
               newSessionDraftKey={newSessionDraftKey}
+              sendKeyMode={sendKeyMode}
               onAgentEnd={handleAgentEnd}
               onAttentionNeeded={handleAttentionNeeded}
               onSessionCreated={handleSessionCreated}
@@ -2666,6 +2669,8 @@ export function AppShell() {
         onSoundToggle={onSoundToggle}
         tokenSpeedEnabled={tokenSpeedEnabled}
         onTokenSpeedToggle={onTokenSpeedToggle}
+        sendKeyMode={sendKeyMode}
+        onSendKeyModeChange={onSendKeyModeChange}
         quoteSelectionEnabled={quoteSelectionEnabled}
         archivedSessionIds={sessionFlags.archived}
         onRestoreArchivedSession={(id) => sessionFlags.setArchived(id, false)}

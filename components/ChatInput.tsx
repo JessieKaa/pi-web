@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import type { BuiltinSlashCommandResult, CompactResultInfo, QueuedMessages, SlashCommandInfo } from "@/hooks/useAgentSession";
 import type { SkillsResponse } from "@/lib/api-types";
+import type { SendKeyMode } from "@/lib/send-key-preference";
 import type { SessionInfo, TextContent, UserMessage } from "@/lib/types";
 import {
   canAddSessionReference, isReferenceableSession, MAX_SESSION_REFERENCES, referenceTitle, withSessionReferences,
@@ -126,6 +127,8 @@ interface Props {
   onBuiltinCommand?: (message: string) => Promise<BuiltinSlashCommandResult>;
   onAudioUnlock?: () => void;
   draftKey?: string;
+  /** Which Enter chord sends the draft. Defaults to plain Enter. */
+  sendKeyMode?: SendKeyMode;
   /** Session working directory — enables the @ file autocomplete menu */
   cwd?: string | null;
   /** Basename shown inside the composer on the empty new-session home. */
@@ -702,6 +705,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   onAudioUnlock,
   onPromptWithStreamingBehavior,
   draftKey,
+  sendKeyMode = "enter",
   cwd,
   workspaceHint,
   compact = false,
@@ -1633,7 +1637,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
       const nativeEvent = e.nativeEvent;
-      const sendShortcut = e.key === "Enter" && !e.shiftKey && (!isMobile || e.ctrlKey || e.metaKey);
+      const hasSendModifier = e.ctrlKey || e.metaKey;
+      // Menu completion keeps plain Enter even when message sending uses Cmd/Ctrl+Enter.
+      const menuConfirmShortcut = e.key === "Enter" && !e.shiftKey && (!isMobile || hasSendModifier);
+      const sendShortcut = e.key === "Enter" && !e.shiftKey
+        && (sendKeyMode === "ctrl-enter" ? hasSendModifier : (!isMobile || hasSendModifier));
       const recentlyComposed = Date.now() - lastCompositionEndAtRef.current < COMPOSITION_END_ENTER_GRACE_MS;
       const isComposing =
         isComposingRef.current ||
@@ -1643,8 +1651,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       if (sendShortcut && (isComposing || recentlyComposed)) {
         // Plain Enter confirms IME; Cmd/Ctrl+Enter is 插话 and must not be eaten
         // by the composition-end grace after Chinese input.
-        const accelerated = e.ctrlKey || e.metaKey;
-        if (isComposing || !accelerated) {
+        const accelerated = hasSendModifier;
+        if (isComposing || (!accelerated && sendKeyMode === "enter")) {
           if (recentlyComposed) e.preventDefault();
           return;
         }
@@ -1666,7 +1674,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           setHistoryMenuOpen(false);
           return;
         }
-        if ((e.key === "Tab" || sendShortcut) && inputHistory[historyActiveIndex]) {
+        if ((e.key === "Tab" || menuConfirmShortcut) && inputHistory[historyActiveIndex]) {
           e.preventDefault();
           applyHistoryInput(inputHistory[historyActiveIndex]);
           return;
@@ -1699,7 +1707,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           setSlashMenuOpen(false);
           return;
         }
-        if ((e.key === "Tab" || sendShortcut) && displayedSlashCommands[slashActiveIndex]) {
+        if ((e.key === "Tab" || menuConfirmShortcut) && displayedSlashCommands[slashActiveIndex]) {
           e.preventDefault();
           applySlashCommand(displayedSlashCommands[slashActiveIndex]);
           return;
@@ -1718,7 +1726,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           setHashMenuOpen(false);
           return;
         }
-        if ((e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) && hashMatches[hashActiveIndex]) {
+        if ((e.key === "Tab" || menuConfirmShortcut) && hashMatches[hashActiveIndex]) {
           e.preventDefault();
           applySessionCompletion(hashMatches[hashActiveIndex]);
           return;
@@ -1743,7 +1751,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           setAtMenuOpen(false);
           return;
         }
-        if ((e.key === "Tab" || sendShortcut) && atMatches[atActiveIndex]) {
+        if ((e.key === "Tab" || menuConfirmShortcut) && atMatches[atActiveIndex]) {
           e.preventDefault();
           applyAtCompletion(atMatches[atActiveIndex]);
           return;
@@ -1772,8 +1780,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           // DSH busy gestures: Cmd/Ctrl+Enter interjects (steer), plain Enter
           // queues (follow-up). An empty draft + Cmd/Ctrl+Enter steers every
           // queued message into the running turn; empty draft + Enter is a no-op.
-          const accelerated = e.ctrlKey || e.metaKey;
-          if (accelerated && canSteerQueue) {
+          const accelerated = sendKeyMode === "enter" && hasSendModifier;
+          if (hasSendModifier && canSteerQueue) {
             onSteerAllQueued?.();
             return;
           }
@@ -1783,7 +1791,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }
       }
     },
-    [isMobile, isStreaming, onSteer, onFollowUp, onAbort, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, value, canSteerQueue, onSteerAllQueued, hashMenuOpen, hashQuery, hashMatches, hashActiveIndex, applySessionCompletion]
+    [isMobile, isStreaming, sendKeyMode, onSteer, onFollowUp, onAbort, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, value, canSteerQueue, onSteerAllQueued, hashMenuOpen, hashQuery, hashMatches, hashActiveIndex, applySessionCompletion]
   );
 
   const handleInput = useCallback(() => {

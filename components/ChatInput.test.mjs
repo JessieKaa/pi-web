@@ -485,7 +485,7 @@ test("busy Enter queues, Cmd/Ctrl+Enter interjects, empty-draft chord flushes th
   assert.match(sendQueued, /onPromptWithStreamingBehavior\(msg, "steer", images\)/);
   assert.match(sendQueued, /const steer = accelerated \|\| !onFollowUp;/);
   assert.match(source, /const canSteerQueue = isStreaming/);
-  assert.match(source, /if \(accelerated && canSteerQueue\) \{\s*\n\s*onSteerAllQueued\?\.\(\)/);
+  assert.match(source, /if \(hasSendModifier && canSteerQueue\) \{\s*\n\s*onSteerAllQueued\?\.\(\)/);
   assert.match(source, /sendQueued\(accelerated\)/);
 });
 
@@ -510,6 +510,14 @@ test("renders the compact composer with the standard Send button and no session 
 
 });
 
+test("send shortcut can be switched between Enter and Cmd/Ctrl+Enter", async () => {
+  const source = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  assert.match(source, /menuConfirmShortcut = e\.key === "Enter" && !e\.shiftKey/);
+  assert.match(source, /sendKeyMode === "ctrl-enter" \? hasSendModifier : \(!isMobile \|\| hasSendModifier\)/);
+  assert.match(source, /sendKeyMode = "enter"/);
+  assert.match(source, /const accelerated = sendKeyMode === "enter" && hasSendModifier;/);
+});
+
 test("IME grace does not swallow Cmd/Ctrl+Enter interject", async () => {
   const source = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
   const start = source.indexOf("if (sendShortcut && (isComposing || recentlyComposed))");
@@ -517,7 +525,7 @@ test("IME grace does not swallow Cmd/Ctrl+Enter interject", async () => {
   const guard = source.slice(start, end);
   assert.ok(start >= 0 && end > start, "IME send guard should exist");
   assert.match(guard, /accelerated/);
-  assert.match(guard, /isComposing \|\| !accelerated/);
+  assert.match(guard, /isComposing \|\| \(!accelerated && sendKeyMode === "enter"\)/);
 });
 
 test("wraps ArrowUp/ArrowDown file matches", () => {

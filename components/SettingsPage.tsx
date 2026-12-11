@@ -31,6 +31,7 @@ import {
 import { useI18n } from "@/hooks/useI18n";
 import type { ThemePreference } from "@/hooks/useTheme";
 import type { NewTaskCwdMode, NewTaskCwdPreference } from "@/lib/new-task-cwd";
+import type { SendKeyMode } from "@/lib/send-key-preference";
 import type { Locale, LocalePlugin } from "@/lib/i18n/types";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import { fetchJsonCached, tryFetchJsonCached } from "@/lib/api-cache";
@@ -105,6 +106,8 @@ interface Props {
   onSoundToggle: () => void;
   tokenSpeedEnabled: boolean;
   onTokenSpeedToggle: () => void;
+  sendKeyMode: SendKeyMode;
+  onSendKeyModeChange: (mode: SendKeyMode) => void;
   quoteSelectionEnabled: boolean;
   /** Server-backed flags: archived sessions are shared across browsers. */
   archivedSessionIds: ReadonlySet<string>;
@@ -186,6 +189,8 @@ export function SettingsPage({
   onSoundToggle,
   tokenSpeedEnabled,
   onTokenSpeedToggle,
+  sendKeyMode,
+  onSendKeyModeChange,
   quoteSelectionEnabled,
   archivedSessionIds,
   onRestoreArchivedSession,
@@ -634,6 +639,13 @@ export function SettingsPage({
           <button className="settings-switch" type="button" role="switch" aria-checked={tokenSpeedEnabled} onClick={onTokenSpeedToggle} title={t("settings.tokenSpeed")}>
             <span /><Gauge size={15} aria-hidden="true" />
           </button>
+        </section>
+        <section className="settings-form-section">
+          <label className="settings-form-label" htmlFor="settings-send-key"><div><strong>{t("settings.sendKey")}</strong><span>{t("settings.sendKeyDescription")}</span></div></label>
+          <select id="settings-send-key" value={sendKeyMode} onChange={(event) => onSendKeyModeChange(event.target.value as SendKeyMode)}>
+            <option value="enter">{t("settings.sendKeyEnter")}</option>
+            <option value="ctrl-enter">{t("settings.sendKeyCtrlEnter")}</option>
+          </select>
         </section>
         <section className="settings-form-section">
           <div className="settings-form-label"><Brain size={16} aria-hidden="true" /><div><strong>{t("settings.thinkingDisplay")}</strong><span>{t("settings.thinkingDisplayDescription")}</span></div></div>
