@@ -2660,6 +2660,99 @@ html.dark .codex-changes-row[data-status="conflict"] { color: var(--error); }
   font-size: var(--text-ui);
 }
 
+.mcp-add-section {
+  align-items: stretch;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mcp-add-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.mcp-add-controls input {
+  width: auto;
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.mcp-add-controls select {
+  width: auto;
+  max-width: none;
+  flex: 0 0 auto;
+}
+
+.mcp-add-button { margin-left: auto; }
+
+.mcp-paste-input {
+  width: 100%;
+  min-height: 84px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-panel);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-ui);
+  resize: vertical;
+}
+
+.mcp-trust-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: var(--text-meta);
+}
+
+.mcp-server-row { align-items: flex-start; }
+
+.mcp-server-info {
+  flex: 1 1 280px;
+  min-width: 180px;
+}
+
+.mcp-server-info span {
+  overflow-wrap: anywhere;
+}
+
+.mcp-server-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 0 1 auto;
+  max-width: 70%;
+}
+
+.mcp-server-actions select {
+  width: 116px;
+  max-width: none;
+  flex: 0 0 auto;
+}
+
+.mcp-server-actions button {
+  width: auto;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-panel);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mcp-server-actions button:hover:not(:disabled) { background: var(--bg-hover); }
+.mcp-server-actions button:disabled { opacity: .5; cursor: default; }
+
 .settings-segmented {
   display: flex;
   flex: 0 0 auto;
@@ -3313,6 +3406,29 @@ html.dark .settings-inline-success { color: var(--ok); }
     align-items: flex-start;
     flex-direction: column;
     gap: 10px;
+  }
+
+  .mcp-add-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .mcp-add-controls input,
+  .mcp-add-controls select,
+  .mcp-add-button {
+    width: 100%;
+    flex: 1 1 auto;
+    margin-left: 0;
+  }
+
+  .mcp-server-actions {
+    justify-content: flex-start;
+    max-width: none;
+  }
+
+  .mcp-server-actions select,
+  .mcp-server-actions button {
+    flex: 1 1 auto;
   }
 
   .settings-segmented {

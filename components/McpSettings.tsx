@@ -81,35 +81,39 @@ export function McpSettings({ cwd, onReloaded }: { cwd?: string; onReloaded?: ()
         <Server size={18} aria-hidden="true" />
         <div><h3>{t("mcp.title")}</h3><p>{t("mcp.description")}</p></div>
       </div>
-      <section className="settings-form-section">
-        <label className="settings-form-label" htmlFor="mcp-name"><div><strong>{t("mcp.add")}</strong><span>{t("mcp.addHint")}</span></div></label>
-        <input id="mcp-name" value={name} placeholder={t("mcp.name")} onChange={(event) => setName(event.target.value)} />
-        <textarea value={paste} placeholder={t("mcp.paste")} rows={4} onChange={(event) => setPaste(event.target.value)} />
-        <select aria-label={t("mcp.scope")} value={scope} onChange={(event) => setScope(event.target.value as "global" | "project")}>
-          <option value="global">{t("mcp.global")}</option>
-          <option value="project">{t("mcp.project")}</option>
-        </select>
-        <select aria-label={t("mcp.exposure")} value={exposure} onChange={(event) => setExposure(event.target.value as Exposure)}>
-          {exposures.map((item) => <option key={item} value={item}>{t(`mcp.exposure.${item}`)}</option>)}
-        </select>
-        {needsProjectTrust && (
-          <label><input type="checkbox" checked={trust} onChange={(event) => setApprovedCwd(event.target.checked ? cwd : null)} /> {t("mcp.trust")}</label>
-        )}
-        <button type="button" disabled={busy !== "" || !name.trim() || !paste.trim() || (needsProjectTrust && !trust)} onClick={() => void send("add", { name, paste, scope, exposure, trust: needsProjectTrust && trust })}>{t("mcp.add")}</button>
-      </section>
-      {(data?.servers ?? []).map((server) => (
-        <section className="settings-form-section" key={`${server.scope}:${server.name}`}>
-          <div className="settings-form-label"><div><strong>{server.name}</strong><span>{server.scope} · {server.transport}</span></div></div>
-          <select aria-label={t("mcp.exposure")} value={server.exposure} disabled={!server.editable || busy !== ""} onChange={(event) => void send("exposure", { name: server.name, exposure: event.target.value })}>
+      <section className="settings-form-section mcp-add-section">
+        <label className="settings-form-label mcp-add-label" htmlFor="mcp-name"><div><strong>{t("mcp.add")}</strong><span>{t("mcp.addHint")}</span></div></label>
+        <div className="mcp-add-controls">
+          <input id="mcp-name" value={name} placeholder={t("mcp.name")} onChange={(event) => setName(event.target.value)} />
+          <select aria-label={t("mcp.scope")} value={scope} onChange={(event) => setScope(event.target.value as "global" | "project")}>
+            <option value="global">{t("mcp.global")}</option>
+            <option value="project">{t("mcp.project")}</option>
+          </select>
+          <select aria-label={t("mcp.exposure")} value={exposure} onChange={(event) => setExposure(event.target.value as Exposure)}>
             {exposures.map((item) => <option key={item} value={item}>{t(`mcp.exposure.${item}`)}</option>)}
           </select>
-          <button type="button" role="switch" aria-checked={server.enabled} disabled={!server.editable || busy !== ""} onClick={() => void send("toggle", { name: server.name, enabled: !server.enabled })}>
-            {server.enabled ? t("mcp.enabled") : t("mcp.disabled")}
-          </button>
-          <button type="button" disabled={busy !== ""} onClick={() => void send("check", { name: server.name })}>{t("mcp.test")}</button>
-          <button type="button" disabled={busy !== ""} onClick={() => void send("login", { name: server.name })}>{t("mcp.login")}</button>
-          <button type="button" disabled={busy !== ""} onClick={() => void send("logout", { name: server.name })}>{t("mcp.logout")}</button>
-          <button type="button" disabled={!server.editable || busy !== ""} onClick={() => void send("remove", { name: server.name })}>{t("mcp.remove")}</button>
+          <button type="button" className="settings-secondary-button mcp-add-button" disabled={busy !== "" || !name.trim() || !paste.trim() || (needsProjectTrust && !trust)} onClick={() => void send("add", { name, paste, scope, exposure, trust: needsProjectTrust && trust })}>{t("mcp.add")}</button>
+        </div>
+        <textarea className="mcp-paste-input" value={paste} placeholder={t("mcp.paste")} rows={4} onChange={(event) => setPaste(event.target.value)} />
+        {needsProjectTrust && (
+          <label className="mcp-trust-label"><input type="checkbox" checked={trust} onChange={(event) => setApprovedCwd(event.target.checked ? cwd : null)} /> {t("mcp.trust")}</label>
+        )}
+      </section>
+      {(data?.servers ?? []).map((server) => (
+        <section className="settings-form-section mcp-server-row" key={`${server.scope}:${server.name}`}>
+          <div className="settings-form-label mcp-server-info"><div><strong>{server.name}</strong><span>{server.scope} · {server.transport}</span></div></div>
+          <div className="mcp-server-actions">
+            <select aria-label={t("mcp.exposure")} value={server.exposure} disabled={!server.editable || busy !== ""} onChange={(event) => void send("exposure", { name: server.name, exposure: event.target.value })}>
+              {exposures.map((item) => <option key={item} value={item}>{t(`mcp.exposure.${item}`)}</option>)}
+            </select>
+            <button type="button" role="switch" aria-checked={server.enabled} disabled={!server.editable || busy !== ""} onClick={() => void send("toggle", { name: server.name, enabled: !server.enabled })}>
+              {server.enabled ? t("mcp.enabled") : t("mcp.disabled")}
+            </button>
+            <button type="button" disabled={busy !== ""} onClick={() => void send("check", { name: server.name })}>{t("mcp.test")}</button>
+            <button type="button" disabled={busy !== ""} onClick={() => void send("login", { name: server.name })}>{t("mcp.login")}</button>
+            <button type="button" disabled={busy !== ""} onClick={() => void send("logout", { name: server.name })}>{t("mcp.logout")}</button>
+            <button type="button" disabled={!server.editable || busy !== ""} onClick={() => void send("remove", { name: server.name })}>{t("mcp.remove")}</button>
+          </div>
         </section>
       ))}
       {data?.login?.url && <p><a href={data.login.url} target="_blank" rel="noreferrer">{t("mcp.openLogin")}</a></p>}

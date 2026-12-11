@@ -4,6 +4,7 @@ import test from "node:test";
 
 const shell = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 const settings = await readFile(new URL("./SettingsPage.tsx", import.meta.url), "utf8");
+const mcp = await readFile(new URL("./McpSettings.tsx", import.meta.url), "utf8");
 const picker = await readFile(new URL("./DirectoryPicker.tsx", import.meta.url), "utf8");
 const subagents = await readFile(new URL("./SubagentsConfig.tsx", import.meta.url), "utf8");
 const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
@@ -300,4 +301,13 @@ test("queue mode settings match the cache warming row layout", () => {
   assert.match(settings, /className="settings-password-stack settings-queue-mode-row"/);
   assert.match(styles, /\.settings-password-stack\.settings-queue-mode-row\s*\{[\s\S]*?flex-direction:\s*row;[\s\S]*?justify-content:\s*space-between;/);
   assert.match(styles, /\.settings-password-stack\.settings-queue-mode-row\s+\.settings-segmented\s*\{[\s\S]*?flex:\s*0 0 auto;/);
+});
+
+test("MCP settings use row and add-form layouts", () => {
+  assert.match(mcp, /className="settings-form-section mcp-add-section"/);
+  assert.match(mcp, /className="mcp-add-controls"/);
+  assert.match(mcp, /className="settings-form-section mcp-server-row"/);
+  assert.match(mcp, /className="mcp-server-actions"/);
+  assert.match(styles, /\.mcp-add-controls\s*\{[\s\S]*?display:\s*flex;[\s\S]*?flex-wrap:\s*wrap;/);
+  assert.match(styles, /\.mcp-server-actions\s*\{[\s\S]*?justify-content:\s*flex-end;[\s\S]*?flex-wrap:\s*wrap;/);
 });
