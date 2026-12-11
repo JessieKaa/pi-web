@@ -3,7 +3,7 @@ import { registerAbortHandler } from "@/hooks/useKeyboardShortcuts";
 import { ArrowDown, Bug, ChevronRight, Compass, ExternalLink, GitPullRequest, Sparkles, X } from "lucide-react";
 import { Fragment, cloneElement, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import type { AgentMessage, BashExecutionMessage, BlockingExtensionUiRequest, ExtensionUiRequest, SessionInfo, SessionTreeNode, ToolResultMessage, UserMessage } from "@/lib/types";
+import type { AgentMessage, AttentionExtensionUiRequest, BashExecutionMessage, ExtensionUiRequest, SessionInfo, SessionTreeNode, ToolResultMessage, UserMessage } from "@/lib/types";
 import { normalizeCustomPanelLines, parseAnsiLine } from "@/lib/ansi";
 import { asBracketedPaste, toTerminalKeyData } from "@/lib/terminal-input";
 import { extractTurnWrittenFiles } from "@/lib/turn-written-files";
@@ -16,6 +16,7 @@ import { ChatNavigationRefOwner } from "./ChatNavigationRefOwner";
 import { isThinkingExpandedByDefault, THINKING_EXPANDED_EVENT } from "@/lib/thinking-expansion-preference";
 import { ChatInput, type ChatInputHandle } from "./ChatInput";
 import { ExtensionStatusBar } from "./ExtensionStatusBar";
+import { ExtensionPermissionBar } from "./ExtensionPermissionBar";
 import { ConversationPlan, getConversationPlanWidget } from "./ConversationPlan";
 import { filterSubagentWidgets } from "./ExtensionWidgets";
 import { GoalPanel } from "./GoalPanel";
@@ -67,7 +68,7 @@ interface Props {
   newSessionCwd: string | null;
   newSessionDraftKey: string | null;
   onAgentEnd?: () => void;
-  onAttentionNeeded?: (request: BlockingExtensionUiRequest) => void;
+  onAttentionNeeded?: (request: AttentionExtensionUiRequest) => void;
   onSessionCreated?: (session: SessionInfo, sourceDraftKey: string) => void;
   onSessionForked?: (newSessionId: string) => void;
   modelsRefreshKey?: number;
@@ -1130,7 +1131,7 @@ export function ChatWindow({ session, sessionRunning, newSessionCwd, newSessionD
       )}
 
       {extensionDialog && (
-        <ExtensionDialog
+        <ExtensionPermissionBar
           request={extensionDialog}
           onRespond={respondToExtensionUi}
         />
@@ -1525,96 +1526,6 @@ function NoticeShelf({ notices, floating = false, align = "left", onDismiss }: {
         );
       })}
     </div>
-  );
-}
-
-type ExtensionDialogRequest = Extract<ExtensionUiRequest, { method: "select" | "confirm" | "input" | "editor" }>;
-
-function ExtensionDialog({
-  request,
-  onRespond,
-}: {
-  request: ExtensionDialogRequest;
-  onRespond: (request: ExtensionDialogRequest, response: { value: string } | { confirmed: boolean } | { cancelled: true }) => void;
-}) {
-  const { t } = useI18n();
-  const [value, setValue] = useState(request.method === "editor" ? request.prefill ?? "" : "");
-
-  useEffect(() => {
-    setValue(request.method === "editor" ? request.prefill ?? "" : "");
-  }, [request]);
-
-  const submitValue = () => {
-    if (request.method === "confirm") {
-      onRespond(request, { confirmed: true });
-    } else {
-      onRespond(request, { value });
-    }
-  };
-
-  return (
-    <DialogShell
-      size={request.method === "editor" ? "editor" : "request"}
-      title={request.title}
-      subtitle={t("chat.extensionRequest")}
-      ariaLabel={t("chat.cancel")}
-      onClose={() => onRespond(request, { cancelled: true })}
-      footer={(
-        <>
-          <button type="button" className="codex-dialog-button" onClick={() => onRespond(request, { cancelled: true })}>{t("chat.cancel")}</button>
-          {request.method === "confirm" ? (
-            <button type="button" className="codex-dialog-button" data-variant="primary" onClick={submitValue}>{t("chat.confirm")}</button>
-          ) : request.method !== "select" ? (
-            <button type="button" className="codex-dialog-button" data-variant="primary" onClick={submitValue}>{t("chat.submit")}</button>
-          ) : null}
-        </>
-      )}
-    >
-      {request.method === "confirm" && <div className="codex-dialog-message">{request.message}</div>}
-      {request.method === "select" && (
-        <div
-          className="codex-dialog-options"
-          onKeyDown={(e) => {
-            if (!/^[1-9]$/.test(e.key)) return;
-            const option = request.options[Number(e.key) - 1];
-            if (option !== undefined) {
-              e.preventDefault();
-              onRespond(request, { value: option });
-            }
-          }}
-        >
-          {request.options.map((option, index) => (
-            <button key={option} type="button" className="codex-dialog-option" onClick={() => onRespond(request, { value: option })}>
-              <span className="codex-dialog-option-key">{index + 1}</span>
-              <span>{option}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      {request.method === "input" && (
-        <input
-          className="codex-dialog-input"
-          autoFocus
-          value={value}
-          placeholder={request.placeholder}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") submitValue();
-          }}
-        />
-      )}
-      {request.method === "editor" && (
-        <textarea
-          className="codex-dialog-editor"
-          autoFocus
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") submitValue();
-          }}
-        />
-      )}
-    </DialogShell>
   );
 }
 

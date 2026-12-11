@@ -52,6 +52,7 @@ interface Props {
   onCwdChange?: (cwd: string | null, projectRoot?: string | null) => void;
   onBackgroundTaskDone?: () => void;
   onRunningSessionIdsChange?: (ids: Set<string>) => void;
+  attentionSessionIds?: ReadonlySet<string>;
   onToggleSidebar?: () => void;
   onOpenFile?: (filePath: string, fileName: string, options?: { sourceSessionId?: string | null; modeHint?: "diff" }) => void;
 }
@@ -212,6 +213,7 @@ export function CodexSidebar({
   onCwdChange,
   onBackgroundTaskDone,
   onRunningSessionIdsChange,
+  attentionSessionIds,
   onToggleSidebar,
   onOpenFile,
 }: Props) {
@@ -1191,6 +1193,7 @@ export function CodexSidebar({
                   selected={session.id === selectedSessionId}
                   running={activeRootIds.has(session.id)}
                   unread={unreadIds.has(session.id)}
+                  attention={attentionSessionIds?.has(session.id)}
                   variant="recent"
                   projectPrefix={plan.prefix ? projectLabel : undefined}
                   projectPath={project.path}
@@ -1374,6 +1377,7 @@ export function CodexSidebar({
                         selected={session.id === selectedSessionId}
                         running={activeRootIds.has(session.id)}
                         unread={unreadIds.has(session.id)}
+                        attention={attentionSessionIds?.has(session.id)}
                         starred={starredIds.has(session.id)}
                         onToggleStar={() => toggleStarred(session.id)}
                         onSelect={() => selectSession(session)}
@@ -1457,6 +1461,7 @@ export function CodexSidebar({
               selected={session.id === selectedSessionId}
               running={activeRootIds.has(session.id)}
               unread={unreadIds.has(session.id)}
+              attention={attentionSessionIds?.has(session.id)}
               starred
               onToggleStar={() => toggleStarred(session.id)}
               onSelect={() => selectSession(session)}
@@ -1633,11 +1638,12 @@ export function CodexSidebar({
   );
 }
 
-function SessionRow({ session, selected, running, unread, variant = "nested", projectPrefix, projectPath, pinned, starred, onTogglePinned, onToggleStar, onRemoveFromRecent, relativeTime, onSelect, onChanged, onDeleted, onArchive }: {
+function SessionRow({ session, selected, running, unread, attention, variant = "nested", projectPrefix, projectPath, pinned, starred, onTogglePinned, onToggleStar, onRemoveFromRecent, relativeTime, onSelect, onChanged, onDeleted, onArchive }: {
   session: SessionInfo;
   selected: boolean;
   running: boolean;
   unread: boolean;
+  attention?: boolean;
   variant?: "nested" | "recent";
   projectPrefix?: string;
   projectPath?: string;
@@ -1775,6 +1781,9 @@ function SessionRow({ session, selected, running, unread, variant = "nested", pr
         )}
         {isRecent && projectPrefix && <span className="codex-recent-project-prefix" title={projectPath}>{projectPrefix}</span>}
         <span className={`codex-session-title${isRecent ? " codex-recent-session-title" : ""}`}>{title}</span>
+        {attention && (
+          <span className="codex-session-attention" title={t("i18n.attentionNeeded")} aria-label={t("i18n.attentionNeeded")}>!</span>
+        )}
       </button>
       )}
       {isRecent && pinned && onTogglePinned && (

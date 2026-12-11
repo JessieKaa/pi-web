@@ -754,7 +754,7 @@ test("routes blocking extension requests through deduplicated browser attention 
 
   assert.match(
     extensionRequestSource,
-    /isBlockingExtensionUiRequest\(request\)[\s\S]*?onAttentionNeeded\?\.\(request\)/,
+    /isBlockingExtensionUiRequest\(request\)[\s\S]*?onAttentionNeeded\?\.\(\{ \.\.\.request, sessionId: sessionIdRef\.current \?\? undefined \}\)/,
   );
   assert.match(chatWindowSource, /onAttentionNeeded, onSessionCreated/);
   assert.match(completionSource, /if \(!shouldShowBrowserNotification\(\)\) return/);

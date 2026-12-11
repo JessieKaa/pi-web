@@ -122,6 +122,7 @@ export type ExtensionUiRequest =
       method: "select";
       title: string;
       options: string[];
+      details?: string;
       timeout?: number;
       expiresAt?: number;
     }
@@ -199,6 +200,10 @@ export type BlockingExtensionUiRequest = Extract<
   ExtensionUiRequest,
   { method: "select" | "confirm" | "input" | "editor" | "custom" }
 >;
+
+export type AttentionExtensionUiRequest = BlockingExtensionUiRequest & {
+  sessionId?: string;
+};
 
 export type ExtensionUiResponse =
   | { type: "extension_ui_response"; id: string; value: string }
