@@ -20,6 +20,17 @@ test("Recent project headings retain full size and offer compact styling", () =>
   assert.match(rule(".codex-recent-project-group .codex-recent-session-row"), /margin-left:\s*8px/);
 });
 
+test("sessions under a project heading are indented and connected by a guide", () => {
+  assert.match(rule(".codex-recent-project-group .codex-recent-session-row"), /margin-left:\s*8px/);
+  assert.match(rule('.codex-recent-project-group[data-heading="true"] .codex-recent-session-row'), /margin-left:\s*16px/);
+  const guide = rule('.codex-recent-project-group[data-heading="true"]::before');
+  assert.match(guide, /position:\s*absolute/);
+  assert.match(guide, /width:\s*1px/);
+  assert.match(guide, /background:\s*var\(--border\)/);
+  // The guide starts below the heading; the compact heading is 10px shorter.
+  assert.match(rule('.codex-recent-project-group[data-heading="true"][data-compact="true"]::before'), /top:\s*19px/);
+});
+
 test("Recent prefix truncates and keeps its separator", () => {
   const prefix = rule(".codex-recent-project-prefix");
   assert.match(prefix, /max-width:\s*56px\s*;/);

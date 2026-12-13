@@ -497,7 +497,7 @@ test("recent label toggle and group rendering follow the heading plan", () => {
   assert.match(recent, /<IconButton label=\{t\("sidebar\.recentLabelMode"\)\}[\s\S]*?event\.stopPropagation\(\); setRecentLabelMode\(\(mode\) => nextRecentProjectLabelMode\(mode\)\)/);
   for (const mode of ["Full", "Short", "Hidden"]) assert.ok(recent.includes("sidebar.recentLabelMode" + mode));
   assert.match(recent, /recentProjectGroups\.map\(\(\{ project, projectLabel, sessions: projectSessions \}\) => \{\s*const plan = planRecentProjectHeading\(recentLabelMode, projectSessions\.length\)/);
-  assert.match(recent, /role="group" aria-label=\{projectLabel\} title=\{project\.path\}[\s\S]*?\{plan\.heading && \(\s*<div className="codex-recent-project-heading" data-compact=\{plan\.compact \? "true" : undefined\}/);
+  assert.match(recent, /role="group" aria-label=\{projectLabel\} title=\{project\.path\}[\s\S]*?data-heading=\{plan\.heading \? "true" : undefined\}[\s\S]*?\{plan\.heading && \(\s*<div className="codex-recent-project-heading" data-compact=\{plan\.compact \? "true" : undefined\}/);
   assert.match(recent, /projectPrefix=\{plan\.prefix \? projectLabel : undefined\}\s*projectPath=\{project\.path\}/);
   const row = sidebar.slice(sidebar.indexOf("function SessionRow("));
   assert.match(row, /projectPrefix\?: string/);

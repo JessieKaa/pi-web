@@ -1189,7 +1189,8 @@ export function CodexSidebar({
           {recentProjectGroups.map(({ project, projectLabel, sessions: projectSessions }) => {
             const plan = planRecentProjectHeading(recentLabelMode, projectSessions.length);
             return (
-            <div className="codex-recent-project-group" key={project.path} role="group" aria-label={projectLabel} title={project.path}>
+            <div className="codex-recent-project-group" key={project.path} role="group" aria-label={projectLabel} title={project.path}
+              data-heading={plan.heading ? "true" : undefined} data-compact={plan.heading && plan.compact ? "true" : undefined}>
               {plan.heading && (
                 <div className="codex-recent-project-heading" data-compact={plan.compact ? "true" : undefined} title={project.path}>
                   <FolderIcon />

@@ -1325,6 +1325,21 @@ pre, code {
 }
 .codex-recent-project-prefix::after { content: "·"; position: absolute; right: 0; margin-left: 4px; color: var(--text-dim); }
 .codex-recent-project-group .codex-recent-session-row { margin-left: 8px; }
+/* Sessions that sit under a project heading get a deeper indent plus a guide
+   line, so they cannot read as siblings of the heading-less rows above them. */
+.codex-recent-project-group[data-heading="true"] { position: relative; }
+.codex-recent-project-group[data-heading="true"] .codex-recent-session-row { margin-left: 16px; }
+.codex-recent-project-group[data-heading="true"]::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 29px;
+  bottom: 4px;
+  width: 1px;
+  border-radius: 1px;
+  background: var(--border);
+}
+.codex-recent-project-group[data-heading="true"][data-compact="true"]::before { top: 19px; }
 .codex-recent-session-row > .codex-sidebar-icon-button {
   width: 24px;
   height: 24px;
