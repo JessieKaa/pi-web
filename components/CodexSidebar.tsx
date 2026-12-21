@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArrowDown, ArrowUp, ChevronRight, Ellipsis, Folder, FolderPlus, ListMinus, LoaderCircle, MessageSquare, PanelLeft, Pencil, Pin, PinOff, Plus, RefreshCw, Search, Star, StarOff, Tags, Trash2, X } from "lucide-react";
+import { Archive, ArrowDown, ArrowUp, ChevronRight, ChevronsUp, Ellipsis, Folder, FolderPlus, ListMinus, LoaderCircle, MessageSquare, PanelLeft, Pencil, Pin, PinOff, Plus, RefreshCw, Search, Star, StarOff, Tags, Trash2, X } from "lucide-react";
 import { useI18n } from "@/hooks/useI18n";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import { sessionIdsToArchive } from "@/lib/sidebar-archive-all";
@@ -241,6 +241,8 @@ export function CodexSidebar({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [searchCollapseOverride, setSearchCollapseOverride] = useState(false);
+  useEffect(() => { setSearchCollapseOverride(false); }, [filter]);
   const [projectLimits, setProjectLimits] = useState<Record<string, number>>({});
   const updateFilter = useCallback((value: string) => {
     setFilter(value);
@@ -1251,10 +1253,18 @@ export function CodexSidebar({
       </section>
 
       <section className="codex-sidebar-section">
-        <button type="button" className="codex-sidebar-section-heading codex-sidebar-workspace-title" onClick={() => setProjectsOpen((open) => !open)} aria-expanded={projectsOpen}>
-          <Chevron open={projectsOpen} />
-          <span>{t("sidebar.projects")}</span>
-        </button>
+        <div className="codex-recent-section-header">
+          <button type="button" className="codex-sidebar-section-heading codex-sidebar-workspace-title" onClick={() => setProjectsOpen((open) => !open)} aria-expanded={projectsOpen}>
+            <Chevron open={projectsOpen} />
+            <span>{t("sidebar.projects")}</span>
+          </button>
+          <IconButton label={t("sidebar.collapseAllProjects")} onClick={() => {
+            setCollapsed((current) => new Set([...current, ...allActiveProjects.map((project) => project.path)]));
+            setSearchCollapseOverride(true);
+          }}>
+            <ChevronsUp size={15} aria-hidden="true" />
+          </IconButton>
+        </div>
         {projectsOpen && (
         <div className="codex-sidebar-project-list" role="list">
           {loading && (
@@ -1270,7 +1280,7 @@ export function CodexSidebar({
             const matchingSessions = filterProjectSessions(project, filterQuery) ?? [];
             const limit = projectLimits[project.path] ?? PROJECT_SESSION_INITIAL_LIMIT;
             const { visible: disclosedSessions, remaining } = discloseProjectSessions(matchingSessions, limit, selectedSessionId, activeRootIds, unreadIds);
-            const open = filterQuery ? matchingSessions.length > 0 : !collapsed.has(project.path);
+            const open = filterQuery && !searchCollapseOverride ? matchingSessions.length > 0 : !collapsed.has(project.path);
             const selected = selectedProject?.path === project.path;
             const runningCount = project.sessions.filter((session) => activeRootIds.has(session.id)).length;
             const unreadCount = project.sessions.filter((session) => unreadIds.has(session.id)).length;

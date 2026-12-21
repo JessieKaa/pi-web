@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo, useImperativeHandle, forwardRef, KeyboardEvent } from "react";
+import React, { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo, useImperativeHandle, useId, forwardRef, KeyboardEvent } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -8,6 +8,7 @@ import {
   Brain,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Cpu,
   Folder,
@@ -27,6 +28,7 @@ import {
 import type { BuiltinSlashCommandResult, CompactResultInfo, QueuedMessages, SlashCommandInfo } from "@/hooks/useAgentSession";
 import type { SkillsResponse } from "@/lib/api-types";
 import type { SendKeyMode } from "@/lib/send-key-preference";
+import { MODEL_PROVIDER_COLLAPSE_KEY, readCollapsedModelProviders, toggleCollapsedModelProvider, writeCollapsedModelProviders } from "@/lib/model-provider-collapse";
 import type { SessionInfo, TextContent, UserMessage } from "@/lib/types";
 import {
   canAddSessionReference, isReferenceableSession, MAX_SESSION_REFERENCES, referenceTitle, withSessionReferences,
@@ -63,6 +65,7 @@ import { resolveUploadDirectory, uploadFilesToDirectory, undoUploadedFiles } fro
 import { canAddAttachmentFile, withAttachmentReferences, type AttachedFile } from "@/lib/attachment-intake";
 import { readUploadDestination } from "@/lib/upload-preferences";
 import { DialogShell } from "./DialogShell";
+import { ImagePreview } from "./ImagePreview";
 import { FolderIcon, getFileIcon } from "./FileIcons";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useI18n } from "@/hooks/useI18n";
@@ -694,6 +697,34 @@ export function ModelScopeWarningBanner({ warnings }: { warnings?: string[] }) {
   );
 }
 
+export function ModelProviderGroup({ provider, count, collapsed, searching, hasActiveModel, onToggle, children, separated }: {
+  provider: string; count: number; collapsed: boolean; searching: boolean; hasActiveModel: boolean;
+  onToggle: () => void; children: React.ReactNode; separated: boolean;
+}) {
+  const { t } = useI18n();
+  const panelId = useId();
+  const expanded = searching || !collapsed;
+  return (
+    <div>
+      <button type="button" aria-expanded={expanded} aria-controls={panelId} disabled={searching}
+        aria-label={`${t("chat.modelProviderGroup", { provider, count })}${!expanded && hasActiveModel ? `, ${t("chat.currentModelInGroup")}` : ""}`}
+        onClick={onToggle}
+        style={{
+          display: "flex", alignItems: "center", gap: 6, width: "100%", padding: "6px 12px 4px",
+          fontSize: "var(--text-meta)", fontWeight: 600, color: "var(--text-dim)",
+          textTransform: "uppercase", letterSpacing: "0.07em", textAlign: "left",
+          background: "none", border: 0, borderTop: separated ? "1px solid var(--border)" : "none",
+          cursor: searching ? "default" : "pointer",
+        }}>
+        {expanded ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
+        <span>{provider}</span><span>({count})</span>
+        {!expanded && hasActiveModel && <Check size={12} role="img" aria-label={t("chat.currentModelInGroup")} style={{ color: "var(--accent)" }} />}
+      </button>
+      <div id={panelId} hidden={!expanded}>{children}</div>
+    </div>
+  );
+}
+
 export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   onSend, onAbort, onSteer, onFollowUp, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, modelScopeWarnings, onModelChange, modelSwitching,
   onCompact, onAbortCompaction, onClearCompactFeedback, isCompacting, compactError, compactResult, toolPreset, onToolPresetChange,
@@ -716,6 +747,23 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
   const [modelDropdownRect, setModelDropdownRect] = useState<{ top: number; left: number; width: number } | null>(null);
   const [modelFilter, setModelFilter] = useState("");
+  const [collapsedModelProviders, setCollapsedModelProviders] = useState<string[]>([]);
+  useEffect(() => {
+    const sync = () => {
+      try { setCollapsedModelProviders(readCollapsedModelProviders(window.localStorage)); } catch { /* Storage unavailable. */ }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === MODEL_PROVIDER_COLLAPSE_KEY || event.key === null) sync();
+    };
+    sync();
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+  const toggleModelProvider = (provider: string) => {
+    const next = toggleCollapsedModelProvider(collapsedModelProviders, provider);
+    setCollapsedModelProviders(next);
+    try { writeCollapsedModelProviders(window.localStorage, next); } catch { /* Storage unavailable. */ }
+  };
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [thinkingMenuOpen, setThinkingMenuOpen] = useState(false);
   const [queueDockCollapsed, setQueueDockCollapsed] = useState(true);
@@ -2120,12 +2168,16 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           <div style={{ display: "flex", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
             {attachedImages.map((img, i) => (
               <div key={i} style={{ position: "relative", flexShrink: 0 }}>
-                <img
-                  src={img.previewUrl}
-                  alt={t("chat.attachedImage", { n: i + 1 })}
-                  style={{ width: 56, height: 56, objectFit: "cover", borderRadius: 6, border: "1px solid var(--border)", display: "block" }}
-                />
+                <ImagePreview src={img.previewUrl} alt={t("chat.attachedImage", { n: i + 1 })}>
+                  <img
+                    src={img.previewUrl}
+                    alt={t("chat.attachedImage", { n: i + 1 })}
+                    style={{ width: 56, height: 56, objectFit: "cover", borderRadius: 6, border: "1px solid var(--border)", display: "block" }}
+                  />
+                </ImagePreview>
                 <button
+                  type="button"
+                  aria-label={t("chat.removeAttachment", { name: t("chat.attachedImage", { n: i + 1 }) })}
                   onClick={() => removeImage(i)}
                   style={{
                     position: "absolute", top: -4, right: -4,
@@ -2821,7 +2873,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       ? { left: 8, right: 8, maxWidth: "calc(100vw - 16px)" }
                       : { left: modelDropdownRect.left, width: "max-content", minWidth: modelDropdownRect.width };
                     return (
-                      <div ref={modelDropdownPanelRef} style={{
+                      <div ref={modelDropdownPanelRef} onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          setModelFilter("");
+                          setModelDropdownOpen(false);
+                        }
+                      }} style={{
                       position: "fixed",
                       bottom,
                       ...panelPos,
@@ -2867,17 +2924,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                             {modelFilter.trim() ? t("chat.noMatchingModels") : t("chat.noAvailableModels")}
                           </div>
                         ) : modelsByProvider.map((group, gi) => (
-                          <div key={group.provider}>
-                            {(modelsByProvider.length > 1) && (
-                              <div style={{
-                                padding: "6px 12px 4px",
-                                fontSize: "var(--text-meta)", fontWeight: 600, color: "var(--text-dim)",
-                                textTransform: "uppercase", letterSpacing: "0.07em",
-                                borderTop: gi > 0 ? "1px solid var(--border)" : "none",
-                              }}>
-                                {group.provider}
-                              </div>
-                            )}
+                          <ModelProviderGroup key={group.provider} provider={group.provider} count={group.options.length}
+                            collapsed={collapsedModelProviders.includes(group.provider)} searching={!!modelFilter.trim()}
+                            hasActiveModel={group.options.some((opt) => opt.provider === model?.provider && opt.modelId === model?.modelId)}
+                            onToggle={() => toggleModelProvider(group.provider)} separated={gi > 0}>
                             {group.options.map((opt) => {
                               const isActive = opt.modelId === model?.modelId && opt.provider === model?.provider;
                               return (
@@ -2908,7 +2958,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                                 </button>
                               );
                             })}
-                          </div>
+                          </ModelProviderGroup>
                         ))}
                       </div>
                     </div>

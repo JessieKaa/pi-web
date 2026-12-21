@@ -34,6 +34,16 @@ test("project groups load, persist, filter and mutate through the API", () => {
   assert.match(menu, /assignProjectGroup\(project\.path, group\.id\)/);
 });
 
+test("collapse all projects preserves the section and search can be collapsed", () => {
+  const section = sidebar.slice(sidebar.indexOf('className="codex-sidebar-section-heading codex-sidebar-workspace-title"'), sidebar.indexOf('{visibleProjects.map'));
+  assert.match(section, /sidebar\.collapseAllProjects/);
+  assert.match(section, /new Set\(\[\.\.\.current, \.\.\.allActiveProjects\.map\(\(project\) => project\.path\)\]\)/);
+  assert.match(section, /setSearchCollapseOverride\(true\)/);
+  assert.doesNotMatch(section, /setProjectsOpen\(false\)/);
+  assert.match(sidebar, /filterQuery && !searchCollapseOverride \? matchingSessions\.length > 0 : !collapsed\.has\(project\.path\)/);
+  assert.match(sidebar, /writeStringSet\(COLLAPSED_STORAGE_KEY, collapsed\)/);
+});
+
 test("AppShell renders the Codex project sidebar instead of the legacy sidebar", () => {
   assert.match(shell, /import \{ CodexSidebar \} from "\.\/CodexSidebar"/);
   assert.match(shell, /<CodexSidebar/);

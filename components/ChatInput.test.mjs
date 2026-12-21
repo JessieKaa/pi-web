@@ -9,11 +9,26 @@ const jiti = createJiti(import.meta.url, {
   jsx: { runtime: "automatic" },
   tsconfigPaths: true,
 });
-const { ChatInput, ModelErrorBanner, ModelScopeWarningBanner, canRestoreUserMessage, composerThinkingBadgeLevel, filterModelOptions, getUserMessageText, getUserMessageDraftImages } = await jiti.import("./ChatInput.tsx");
+const { ChatInput, ModelProviderGroup, ModelErrorBanner, ModelScopeWarningBanner, canRestoreUserMessage, composerThinkingBadgeLevel, filterModelOptions, getUserMessageText, getUserMessageDraftImages } = await jiti.import("./ChatInput.tsx");
 const { cycleListIndex, getUpwardMenuMaxHeight } = await jiti.import("../lib/chat-composer-menu.ts");
 const { replaceLinksWithMarkdown } = await jiti.import("../lib/html-links.ts");
 const { clearDraft, getDraft, mergeRestoredSubmissionDraft, mergeRestoredSubmissionText, rekeyDraft, setDraft } = await jiti.import("../lib/draft-store.ts");
 const { I18nProvider } = await jiti.import("../hooks/useI18n.tsx");
+
+test("model provider group exposes collapsed selection and search expansion accessibly", () => {
+  const render = (props) => renderToStaticMarkup(React.createElement(I18nProvider, null,
+    React.createElement(ModelProviderGroup, { provider: "example", count: 2, collapsed: true, searching: false, hasActiveModel: true, onToggle() {}, separated: false, ...props }, "model rows")));
+  const collapsed = render({});
+  assert.match(collapsed, /aria-expanded="false"/);
+  assert.match(collapsed, /aria-label="example, 2 models, Contains current model"/);
+  assert.match(collapsed, /\(2\)/);
+  assert.match(collapsed, /hidden=""/);
+  const searching = render({ searching: true });
+  assert.match(searching, /aria-expanded="true"/);
+  assert.match(searching, /disabled=""/);
+  assert.doesNotMatch(searching, /hidden=""/);
+  assert.match(render({ collapsed: false }), /aria-expanded="true"/);
+});
 
 test("renders the upstream model error", () => {
   const html = renderToStaticMarkup(
@@ -614,6 +629,27 @@ test("reference chips survive draft storage, rekeying and composer remounts", ()
   assert.deepEqual(rekeyDraft(key, nextKey).sessionReferences, [target]);
   clearDraft(key);
   clearDraft(nextKey);
+});
+
+test("restored image attachments have separate preview and remove buttons", () => {
+  const key = "image-preview-draft";
+  clearDraft(key);
+  setDraft(key, { value: "", images: [
+    { data: "YWJj", mimeType: "image/png" },
+    { data: "ZGVm", mimeType: "image/jpeg" },
+  ] });
+  try {
+    const html = renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(ChatInput, {
+      draftKey: key, isStreaming: false, onSend() {}, onAbort() {},
+    })));
+    assert.match(html, /aria-haspopup="dialog"[^>]*><img src="data:image\/png;base64,YWJj"/);
+    assert.match(html, /aria-haspopup="dialog"[^>]*><img src="data:image\/jpeg;base64,ZGVm"/);
+    assert.match(html, /aria-label="Remove attachment: Attached image 1"/);
+    assert.match(html, /aria-label="Remove attachment: Attached image 2"/);
+    assert.equal((html.match(/aria-haspopup="dialog"/g) ?? []).length, 2);
+  } finally {
+    clearDraft(key);
+  }
 });
 
 test("one picker routes every file through the intake split", async () => {
