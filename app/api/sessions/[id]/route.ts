@@ -79,11 +79,14 @@ function readJsonlSessionName(filePath: string): string | undefined {
   if (cached) return cached;
   try {
     const text = readFileSync(filePath, "utf8");
-    for (const line of text.split("\n")) {
+    const lines = text.split("\n");
+    // The newest session_info wins, matching SessionManager.getSessionName().
+    for (let index = lines.length - 1; index >= 0; index--) {
+      const line = lines[index];
       if (!line.includes("session_info")) continue;
       const parsed = JSON.parse(line) as { type?: string; name?: string };
       if (parsed.type === "session_info" && typeof parsed.name === "string" && parsed.name.trim()) {
-        return parsed.name;
+        return parsed.name.trim();
       }
     }
   } catch { /* skip unreadable or malformed */ }

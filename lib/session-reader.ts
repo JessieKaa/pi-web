@@ -61,10 +61,17 @@ export function mergeSessionLists(
   return [...byId.values()].sort((a, b) => b.modified.localeCompare(a.modified));
 }
 
-const INDEX_VERSION = 3;
+const INDEX_VERSION = 4;
 const START_SCAN_MAX_BYTES = 1024 * 1024;
 const TAIL_SCAN_MAX_BYTES = 256 * 1024;
 const FIRST_MESSAGE_MAX_CHARS = 200;
+// A rename is appended wherever the leaf was at the time, which for a session
+// larger than the head window lands in the bytes the head/tail scan skips. The
+// name lookup therefore walks backwards from the tail window in bounded steps.
+const NAME_SCAN_CHUNK_BYTES = 128 * 1024;
+const NAME_SCAN_MAX_BYTES = 4 * 1024 * 1024;
+const NAME_LINE_MAX_BYTES = 64 * 1024;
+const SESSION_INFO_MARKER = "session_info";
 
 type SessionFileRecord = {
   size: number;
@@ -291,15 +298,9 @@ function consumeSessionLines(
       }
       continue;
     }
-    if (line.includes("session_info") && line.includes("name")) {
-      try {
-        const parsed = JSON.parse(line) as { type?: string; name?: string };
-        if (parsed.type === "session_info" && typeof parsed.name === "string" && parsed.name.trim()) {
-          state.name = parsed.name.trim();
-        }
-      } catch {
-        // skip malformed session_info
-      }
+    if (line.includes(SESSION_INFO_MARKER) && line.includes("name")) {
+      const name = parseSessionInfoName(line);
+      if (name) state.name = name;
       continue;
     }
     if (!line.includes('"type":"message"') && !line.includes('"type": "message"')) continue;
@@ -317,6 +318,54 @@ function consumeSessionLines(
       // skip malformed message
     }
   }
+}
+
+function parseSessionInfoName(line: string): string | undefined {
+  try {
+    const parsed = JSON.parse(line) as { type?: string; name?: string };
+    if (parsed.type === "session_info" && typeof parsed.name === "string") {
+      const name = parsed.name.trim();
+      if (name) return name;
+    }
+  } catch {
+    // skip malformed session_info
+  }
+  return undefined;
+}
+
+/** Read the whole JSONL line that contains `offset`, or undefined for a partial one. */
+function readLineAt(fd: number, st: Stats, offset: number): string | undefined {
+  const start = Math.max(0, offset - NAME_LINE_MAX_BYTES);
+  const end = Math.min(st.size, offset + NAME_LINE_MAX_BYTES);
+  const buf = Buffer.allocUnsafe(end - start);
+  readSync(fd, buf, 0, buf.length, start);
+  const rel = offset - start;
+  const lineStart = buf.lastIndexOf(0x0a, rel);
+  const lineEnd = buf.indexOf(0x0a, rel);
+  return buf.subarray(lineStart + 1, lineEnd < 0 ? buf.length : lineEnd).toString("utf8");
+}
+
+/**
+ * Newest `session_info` name before `end`, searched backwards in bounded chunks.
+ * Stops at the first parseable entry, so a recent rename costs one small read.
+ */
+function readNewestSessionInfoName(fd: number, st: Stats, end: number): string | undefined {
+  const floor = Math.max(0, end - NAME_SCAN_MAX_BYTES);
+  let cursor = end;
+  while (cursor > floor) {
+    const start = Math.max(floor, cursor - NAME_SCAN_CHUNK_BYTES);
+    const buf = Buffer.allocUnsafe(cursor - start);
+    readSync(fd, buf, 0, buf.length, start);
+    let hit = buf.lastIndexOf(SESSION_INFO_MARKER);
+    while (hit >= 0) {
+      const line = readLineAt(fd, st, start + hit);
+      const name = line ? parseSessionInfoName(line) : undefined;
+      if (name) return name;
+      hit = hit > 0 ? buf.lastIndexOf(SESSION_INFO_MARKER, hit - 1) : -1;
+    }
+    cursor = start;
+  }
+  return undefined;
 }
 
 function scanSessionFileSync(filePath: string, st: Stats): SessionFileRecord | null {
@@ -340,13 +389,19 @@ function scanSessionFileSync(filePath: string, st: Stats): SessionFileRecord | n
     if (!state.header?.id) return null;
     if (!isFull) {
       const tailLen = Math.min(TAIL_SCAN_MAX_BYTES, st.size);
+      const tailStart = st.size - tailLen;
       const tailBuf = Buffer.allocUnsafe(tailLen);
-      readSync(fd, tailBuf, 0, tailLen, st.size - tailLen);
+      readSync(fd, tailBuf, 0, tailLen, tailStart);
+      // A name seen in the head window can already be stale: the rename that
+      // matters is the newest entry, which lives at or before the tail window.
+      const headName = state.name;
+      state.name = undefined;
       consumeSessionLines(tailBuf.toString("utf8"), state, {
         skipPartialFirst: st.size > tailLen,
         dropPartialLast: false,
         countMessages: false,
       });
+      state.name = state.name ?? readNewestSessionInfoName(fd, st, tailStart) ?? headName;
     }
     const created = typeof state.header.timestamp === "string" ? state.header.timestamp : st.mtime.toISOString();
     const parentSession = typeof state.header.parentSession === "string" ? state.header.parentSession : undefined;
