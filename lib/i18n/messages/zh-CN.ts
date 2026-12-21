@@ -950,7 +950,7 @@ export const zhCNLocale: LocalePlugin = {
     "sidebar.groupNew": "新建分组",
     "sidebar.groupRename": "重命名分组",
     "sidebar.groupDelete": "删除分组",
-    "sidebar.groupDeleteConfirm": "删除分组「{name}」？组内项目会回到「全部」。",
+    "sidebar.groupDeleteConfirm": "删除分组「{name}」？项目会从该分组移除，其它标签不受影响。",
     "sidebar.groupNamePlaceholder": "分组名称",
     "sidebar.groupLimit": "最多 30 个分组",
     "sidebar.groupMenu": "分组操作",
@@ -959,7 +959,7 @@ export const zhCNLocale: LocalePlugin = {
     "sidebar.groupRunning": "组内有运行中的会话",
     "sidebar.groupUnread": "组内有未读会话",
     "sidebar.groupAssigned": "已分组：{name}",
-    "sidebar.groupUngrouped": "未分组",
+    "sidebar.groupClear": "清除标签",
 
     // project group errors
     "sidebar.groupLoadFailed": "无法加载项目分组。",

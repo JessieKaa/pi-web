@@ -31,7 +31,7 @@ test("add is disabled at the limit", () => {
   assert.match(render({ maxGroups: 1 }), /class="codex-group-tab-add"[^>]*disabled=""/);
 });
 test("translations, styles, and dialog implementation are present", async () => {
-  const keys = ["groupAll", "groupNew", "groupRename", "groupDelete", "groupDeleteConfirm", "groupNamePlaceholder", "groupLimit", "groupMenu", "groupMoveLeft", "groupMoveRight", "groupRunning", "groupUnread", "groupAssigned", "groupUngrouped", "groupLoadFailed", "groupSaveFailed", "groupChangedElsewhere"];
+  const keys = ["groupAll", "groupNew", "groupRename", "groupDelete", "groupDeleteConfirm", "groupNamePlaceholder", "groupLimit", "groupMenu", "groupMoveLeft", "groupMoveRight", "groupRunning", "groupUnread", "groupAssigned", "groupClear", "groupLoadFailed", "groupSaveFailed", "groupChangedElsewhere"];
   for (const locale of ["en", "zh-CN"]) {
     const source = await readFile(new URL(`../lib/i18n/messages/${locale}.ts`, import.meta.url), "utf8");
     for (const key of keys) assert.ok(source.includes(`"sidebar.${key}"`), `${locale}: ${key}`);

@@ -27,7 +27,7 @@ const backups = readdirSync(backupDir).filter((name) => name.endsWith(".json")).
 if (process.argv[2] !== "--restore") {
   const current = existsSync(storePath) ? JSON.parse(readFileSync(storePath, "utf8")) : null;
   const summarize = (state) => state
-    ? `${state.projectGroups?.groups?.length ?? 0} groups, ${Object.keys(state.projectGroups?.members ?? {}).length} assignments, ` +
+    ? `${state.projectGroups?.groups?.length ?? 0} groups, ${Object.values(state.projectGroups?.members ?? {}).reduce((total, value) => total + (Array.isArray(value) ? value.length : 1), 0)} tags, ` +
       `${state.sessionFlags?.starred?.length ?? 0} starred, ${state.sessionFlags?.archived?.length ?? 0} archived`
     : "(missing)";
   console.log(`current  ${storePath}  → ${summarize(current)}`);

@@ -950,7 +950,7 @@ export const enLocale: LocalePlugin = {
     "sidebar.groupNew": "New group",
     "sidebar.groupRename": "Rename group",
     "sidebar.groupDelete": "Delete group",
-    "sidebar.groupDeleteConfirm": "Delete the group \"{name}\"? Its projects move back to All.",
+    "sidebar.groupDeleteConfirm": "Delete the group \"{name}\"? Projects lose this tag and keep their other tags.",
     "sidebar.groupNamePlaceholder": "Group name",
     "sidebar.groupLimit": "Maximum 30 groups",
     "sidebar.groupMenu": "Group actions",
@@ -959,7 +959,7 @@ export const enLocale: LocalePlugin = {
     "sidebar.groupRunning": "Group has a running session",
     "sidebar.groupUnread": "Group has an unread session",
     "sidebar.groupAssigned": "Grouped: {name}",
-    "sidebar.groupUngrouped": "Ungrouped",
+    "sidebar.groupClear": "Clear tags",
 
     // project group errors
     "sidebar.groupLoadFailed": "Could not load project groups.",

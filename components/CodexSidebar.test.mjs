@@ -15,9 +15,9 @@ test("project groups load, persist, filter and mutate through the API", () => {
   assert.match(sidebar, /import \{ ProjectGroupTabs \} from "\.\/ProjectGroupTabs"/);
   for (const helper of ["filterProjectsByGroup", "projectGroupCounts", "nextGroupId"]) assert.match(sidebar, new RegExp(`\\b${helper}\\b`));
   assert.match(sidebar, /fetch\("\/api\/project-groups", \{ cache: "no-store" \}\)/);
-  assert.match(sidebar, /method: "PUT"[\s\S]*?JSON\.stringify\(\{ groups: nextGroups, expectedGroupIds: groups\.map\(\(group\) => group\.id\) \}\)/);
-  assert.match(sidebar, /`\/api\/project-groups\?id=\$\{encodeURIComponent\(id\)\}`[\s\S]*?method: "DELETE"/);
-  assert.match(sidebar, /method: "PATCH"[\s\S]*?JSON\.stringify\(\{ path, groupId \}\)/);
+  assert.match(sidebar, /method: "PUT"[\s\S]*?JSON\.stringify\(\{ groups: op\.next\(state\.groups\), expectedGroupIds: state\.groups\.map\(\(group\) => group\.id\) \}\)/);
+  assert.match(sidebar, /`\/api\/project-groups\?id=\$\{encodeURIComponent\(op\.id\)\}`[\s\S]*?method: "DELETE"/);
+  assert.match(sidebar, /method: "PATCH"[\s\S]*?JSON\.stringify\(\{ path: op\.path, groupIds: op\.next\(groupIdsFor\(state\.members, op\.path\)\) \}\)/);
   assert.match(sidebar, /pi-web:active-project-group/);
   assert.match(sidebar, /localStorage\.setItem\(ACTIVE_GROUP_STORAGE_KEY, activeGroupId\)/);
   assert.match(sidebar, /localStorage\.removeItem\(ACTIVE_GROUP_STORAGE_KEY\)/);
@@ -28,10 +28,14 @@ test("project groups load, persist, filter and mutate through the API", () => {
   assert.match(starred, /visibleSessions/);
   assert.doesNotMatch(starred, /activeGroupId|activeProjects|filterProjectsByGroup|members/);
   const menu = sidebar.slice(sidebar.indexOf("{menuProject && createPortal"), sidebar.indexOf("{pendingConfirmation?.type"));
-  assert.match(menu, /sidebar\.groupUngrouped/);
-  assert.match(menu, /\.\.\.sortedGroups/);
-  assert.match(menu, /role="menuitemradio"[\s\S]*?aria-checked=\{groupIdFor\(members, project\.path\) === group\.id\}/);
-  assert.match(menu, /assignProjectGroup\(project\.path, group\.id\)/);
+  assert.match(menu, /sidebar\.groupClear/);
+  assert.match(menu, /sortedGroups\.map/);
+  assert.match(menu, /role="menuitemcheckbox"[\s\S]*?aria-checked=\{checked\}/);
+  assert.match(menu, /toggleProjectGroup\(project\.path, group\.id\)/);
+  assert.match(menu, /setProjectGroups\(project\.path, \[\], true\)/);
+  // Toggling keeps the menu open so several labels can be set in a row.
+  assert.doesNotMatch(menu, /toggleProjectGroup[\s\S]*?setMenuProject\(null\)[\s\S]*?toggleProjectGroup/);
+  assert.match(sidebar, /const checked = isInGroup\(members, project\.path, group\.id\)/);
 });
 
 test("collapse all projects preserves the section and search can be collapsed", () => {
@@ -476,7 +480,7 @@ test("the active group tab is hydration-safe", async () => {
 
 test("group mutations send the base list and rebase on a 409", async () => {
   const source = await readFile(new URL("./CodexSidebar.tsx", import.meta.url), "utf8");
-  assert.match(source, /expectedGroupIds: groups\.map\(\(group\) => group\.id\)/);
+  assert.match(source, /expectedGroupIds: state\.groups\.map\(\(group\) => group\.id\)/);
   assert.match(source, /if \(response\.status === 409\) \{/);
   assert.match(source, /setGroupError\("sidebar\.groupChangedElsewhere"\)/);
   assert.match(source, /setGroupError\("sidebar\.groupSaveFailed"\)/);
@@ -512,4 +516,44 @@ test("recent label toggle and group rendering follow the heading plan", () => {
   const row = sidebar.slice(sidebar.indexOf("function SessionRow("));
   assert.match(row, /projectPrefix\?: string/);
   assert.match(row, /isRecent && projectPrefix && <span className="codex-recent-project-prefix" title=\{projectPath\}>\{projectPrefix\}<\/span>\}\s*<span className=\{`codex-session-title/);
+});
+
+test("label toggles queue as intents and rebase on the last confirmed state", () => {
+  const source = sidebar;
+  // The old single-flight guard returned early, so the second checkbox click in
+  // a row of toggles was silently lost.
+  assert.doesNotMatch(source, /if \(groupMutationRef\.current\) return;/);
+  assert.match(source, /const groupOpsRef = useRef<GroupOp\[\]>\(\[\]\)/);
+  assert.match(source, /const groupProcessingRef = useRef\(false\)/);
+  assert.match(source, /groupOpsRef\.current\.push\(op\)/);
+  assert.match(source, /groupOpsRef\.current\.shift\(\)/);
+  assert.match(source, /while \(groupOpsRef\.current\.length > 0\)/);
+  // The optimistic view is the confirmed state plus the pending intents, so a
+  // failed write rolls back only itself and never drags a queued toggle along.
+  assert.match(source, /const optimistic = groupOpsRef\.current\.reduce\(applyGroupOp, serverGroupStateRef\.current\)/);
+  assert.match(source, /const request = groupRequestFor\(serverGroupStateRef\.current, op\)/);
+  assert.match(source, /serverGroupStateRef\.current = \{ groups: data\.groups, members: data\.members \}/);
+  // Group-list callbacks derive their next list from the queued base, not a
+  // render closure, so two queued edits cannot drop each other's groups.
+  assert.match(source, /putGroups\(\(current\) => \[\.\.\.current, group\]\)/);
+  assert.match(source, /putGroups\(\(current\) => current\.map\(\(group\) => group\.id === id \? \{ \.\.\.group, name \} : group\)\)/);
+  assert.match(source, /putGroups\(\(current\) => reorderGroups\(current, id, direction\) \?\? current\)/);
+  // Label toggles must not lock the tab bar; only group-list writes do.
+  assert.match(source, /setGroupBusy\(groupOpsRef\.current\.some\(\(op\) => op\.kind !== "set-tags"\)\)/);
+});
+
+test("project rows and recent headings show up to two group labels plus an overflow badge", () => {
+  assert.match(sidebar, /const MAX_VISIBLE_TAGS = 2;/);
+  assert.match(sidebar, /function projectTagGroups\(groups: readonly ProjectGroup\[\], members: Record<string, string\[\]>, path: string\): ProjectGroup\[\]/);
+  assert.match(sidebar, /function ProjectTagChips\(\{ tags \}: \{ tags: ProjectGroup\[\] \}\)/);
+  assert.match(sidebar, /tags\.slice\(0, MAX_VISIBLE_TAGS\)/);
+  assert.match(sidebar, /<span key=\{tag\.id\} className="codex-project-tag">\{tag\.name\}<\/span>/, "duplicate group names are allowed, so chips key by id");
+  assert.match(sidebar, /overflow > 0 && <span className="codex-project-tag" data-overflow="true">\+\{overflow\}<\/span>/);
+  assert.match(sidebar, /<span className="codex-project-name">\{project\.name \?\? projectName\(project\.path\)\}<\/span>\s*<ProjectTagChips tags=\{projectTagGroups\(sortedGroups, members, project\.path\)\} \/>/);
+  assert.match(sidebar, /recentLabelMode !== "hidden" && <ProjectTagChips tags=\{projectTagGroups\(sortedGroups, members, project\.path\)\} \/>/);
+  // Running/unread dots aggregate every label of a project, not just one.
+  const dots = sidebar.slice(sidebar.indexOf("const { runningGroupIds, unreadGroupIds }"), sidebar.indexOf("const recentProjectGroups"));
+  assert.match(dots, /for \(const id of groupIdsFor\(members, project\.path\)\)/);
+  assert.match(styles, /\.codex-project-tags \{/);
+  assert.match(styles, /\.codex-project-tag\[data-overflow="true"\]/);
 });

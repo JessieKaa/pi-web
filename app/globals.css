@@ -1422,6 +1422,28 @@ pre, code {
   white-space: nowrap;
 }
 .codex-project-pin { color: var(--text-dim); font-size: var(--text-ui); }
+/* Group labels are many-to-many now, so a project row carries compact chips. */
+.codex-project-tags {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 4px;
+  max-width: 55%;
+  overflow: hidden;
+}
+.codex-project-tag {
+  flex-shrink: 1;
+  min-width: 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+  color: var(--text-dim);
+  font-size: 0.82em;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.codex-project-tag[data-overflow="true"] { font-variant-numeric: tabular-nums; }
 .codex-project-running,
 .codex-project-unread,
 .codex-sidebar-count {

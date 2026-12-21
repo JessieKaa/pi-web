@@ -20,7 +20,7 @@ import { fetchJsonCached } from "@/lib/api-cache";
 import { filterProjectSessions, matchesSidebarQuery, sidebarProjectName, sidebarSessionTitle } from "@/lib/codex-sidebar-search";
 import type { ProjectPreference } from "@/lib/project-registry";
 import { DEFAULT_RECENT_PROJECT_LABEL_MODE, RECENT_PROJECT_LABEL_STORAGE_KEY, nextRecentProjectLabelMode, parseRecentProjectLabelMode, planRecentProjectHeading, type RecentProjectLabelMode } from "@/lib/project-label";
-import { assignGroup, filterProjectsByGroup, groupIdFor, GROUP_ID_PATTERN, MAX_PROJECT_GROUPS, nextGroupId, projectGroupCounts, removeGroup, type ProjectGroup, type ProjectGroups } from "@/lib/project-groups";
+import { assignGroups, filterProjectsByGroup, groupIdsFor, GROUP_ID_PATTERN, isInGroup, MAX_PROJECT_GROUPS, nextGroupId, projectGroupCounts, removeGroup, type ProjectGroup, type ProjectGroups } from "@/lib/project-groups";
 import { discloseProjectSessions, PROJECT_SESSION_INCREMENT, PROJECT_SESSION_INITIAL_LIMIT } from "@/lib/project-session-disclosure";
 import { buildRecentProjectGroups, filterRecentProjectGroups, pruneHiddenRecentSessions, readHiddenRecentSessions, writeHiddenRecentSessions } from "@/lib/recent-sessions";
 import { dispatchSessionRowContextMenu } from "@/lib/session-row-context-menu";
@@ -195,6 +195,83 @@ function FolderIcon() {
   return <Folder size={15} strokeWidth={1.8} aria-hidden="true" />;
 }
 
+const MAX_VISIBLE_TAGS = 2;
+
+/** Order two ids without the locale/ICU dependence of localeCompare. */
+const compareIds = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
+
+function sortGroupsByOrder(groups: readonly ProjectGroup[]): ProjectGroup[] {
+  return [...groups].sort((left, right) => left.order - right.order || compareIds(left.id, right.id));
+}
+
+/** A queued group write, expressed as an intent so it rebases on the server state. */
+type GroupOp =
+  | { kind: "replace-groups"; next: (groups: ProjectGroup[]) => ProjectGroup[] }
+  | { kind: "delete-group"; id: string }
+  | { kind: "set-tags"; path: string; next: (ids: string[]) => string[] };
+
+function applyGroupOp(state: ProjectGroups, op: GroupOp): ProjectGroups {
+  if (op.kind === "replace-groups") return { groups: op.next(state.groups), members: state.members };
+  if (op.kind === "delete-group") return removeGroup(state.groups, state.members, op.id);
+  return { groups: state.groups, members: assignGroups(state.members, op.path, op.next(groupIdsFor(state.members, op.path))) };
+}
+
+/** Request body for one intent, always computed from the last confirmed state. */
+function groupRequestFor(state: ProjectGroups, op: GroupOp): { url: string; init: RequestInit } {
+  if (op.kind === "replace-groups") {
+    return {
+      url: "/api/project-groups",
+      init: {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        // The server refuses a replace based on a list that changed meanwhile.
+        body: JSON.stringify({ groups: op.next(state.groups), expectedGroupIds: state.groups.map((group) => group.id) }),
+      },
+    };
+  }
+  if (op.kind === "delete-group") {
+    return { url: `/api/project-groups?id=${encodeURIComponent(op.id)}`, init: { method: "DELETE" } };
+  }
+  return {
+    url: "/api/project-groups",
+    init: {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: op.path, groupIds: op.next(groupIdsFor(state.members, op.path)) }),
+    },
+  };
+}
+
+function reorderGroups(groups: readonly ProjectGroup[], id: string, direction: "left" | "right"): ProjectGroup[] | null {
+  const sorted = sortGroupsByOrder(groups);
+  const from = sorted.findIndex((group) => group.id === id);
+  const to = from + (direction === "left" ? -1 : 1);
+  if (from < 0 || to < 0 || to >= sorted.length) return null;
+  const [moved] = sorted.splice(from, 1);
+  sorted.splice(to, 0, moved);
+  return sorted.map((group, order) => ({ ...group, order }));
+}
+
+/** Groups a project is tagged with, in tab order. */
+function projectTagGroups(groups: readonly ProjectGroup[], members: Record<string, string[]>, path: string): ProjectGroup[] {
+  const ids = groupIdsFor(members, path);
+  if (ids.length === 0) return [];
+  return sortGroupsByOrder(groups).filter((group) => ids.includes(group.id));
+}
+
+/** Compact label chips for a project row: the first two tags plus a +N badge. */
+function ProjectTagChips({ tags }: { tags: ProjectGroup[] }) {
+  if (tags.length === 0) return null;
+  const overflow = tags.length - MAX_VISIBLE_TAGS;
+  // Duplicate group names are allowed, so the id is the key.
+  return (
+    <span className="codex-project-tags" title={tags.map((tag) => tag.name).join(" · ")}>
+      {tags.slice(0, MAX_VISIBLE_TAGS).map((tag) => (
+        <span key={tag.id} className="codex-project-tag">{tag.name}</span>
+      ))}
+      {overflow > 0 && <span className="codex-project-tag" data-overflow="true">+{overflow}</span>}
+    </span>
+  );
+}
+
 export function CodexSidebar({
   selectedSessionId,
   onSelectSession,
@@ -225,7 +302,7 @@ export function CodexSidebar({
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [preferences, setPreferences] = useState<ProjectPreference[]>([]);
   const [groups, setGroups] = useState<ProjectGroup[]>([]);
-  const [members, setMembers] = useState<Record<string, string>>({});
+  const [members, setMembers] = useState<Record<string, string[]>>({});
   // Hydration-safe: the server cannot read localStorage, so the first client
   // render must agree with it (null = 全部). The mount effect then applies the
   // saved tab. Reading storage in the initializer made hydration keep the
@@ -236,6 +313,13 @@ export function CodexSidebar({
   const [groupError, setGroupError] = useState<string | null>(null);
   const groupMutationRef = useRef(false);
   const groupRevisionRef = useRef(0);
+  // Mirrors the rendered group state so a queued toggle can build on the
+  // previous optimistic write instead of a stale render closure.
+  const groupStateRef = useRef<ProjectGroups>({ groups: [], members: {} });
+  // Last state the server confirmed; queued intents replay on top of it.
+  const serverGroupStateRef = useRef<ProjectGroups>({ groups: [], members: {} });
+  const groupOpsRef = useRef<GroupOp[]>([]);
+  const groupProcessingRef = useRef(false);
   const [selectedCwd, setSelectedCwd] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -318,6 +402,8 @@ export function CodexSidebar({
       setGroupError("sidebar.groupLoadFailed");
     } else if (!groupMutationRef.current && groupRevision === groupRevisionRef.current) {
       setGroupError(null);
+      serverGroupStateRef.current = groupData;
+      groupStateRef.current = groupData;
       setGroups(groupData.groups);
       setMembers(groupData.members);
       setActiveGroupId((id) => id && !groupData.groups.some((group) => group.id === id) ? null : id);
@@ -484,16 +570,18 @@ export function CodexSidebar({
     () => filterProjectsByGroup(allActiveProjects, members, activeGroupId),
     [allActiveProjects, members, activeGroupId],
   );
-  const sortedGroups = useMemo(() => [...groups].sort((a, b) => a.order - b.order), [groups]);
+  const sortedGroups = useMemo(() => sortGroupsByOrder(groups), [groups]);
   const counts = useMemo(() => projectGroupCounts(allActiveProjects, groups, members), [allActiveProjects, groups, members]);
   const { runningGroupIds, unreadGroupIds } = useMemo(() => {
     const runningGroupIds = new Set<string>();
     const unreadGroupIds = new Set<string>();
     for (const project of allActiveProjects) {
-      const id = groupIdFor(members, project.path);
-      if (!id) continue;
-      if (project.sessions.some((session) => activeRootIds.has(session.id))) runningGroupIds.add(id);
-      if (project.sessions.some((session) => unreadIds.has(session.id))) unreadGroupIds.add(id);
+      // A project can carry several labels, and each tab aggregates its own copy
+      // of the project's running/unread state.
+      for (const id of groupIdsFor(members, project.path)) {
+        if (project.sessions.some((session) => activeRootIds.has(session.id))) runningGroupIds.add(id);
+        if (project.sessions.some((session) => unreadIds.has(session.id))) unreadGroupIds.add(id);
+      }
     }
     return { runningGroupIds, unreadGroupIds };
   }, [activeRootIds, allActiveProjects, members, unreadIds]);
@@ -562,80 +650,122 @@ export function CodexSidebar({
     setCollapsed(new Set(inactivePaths));
   }, [activeProjects, loading, selectedProject?.path]);
 
-  const mutateGroups = useCallback(async (next: ProjectGroups, url: string, options: RequestInit, deletedActive = false) => {
-    if (groupMutationRef.current) return;
-    groupMutationRef.current = true;
-    groupRevisionRef.current++;
-    setGroupBusy(true);
-    const previous = { groups, members };
+  const applyGroupState = useCallback((next: ProjectGroups) => {
+    groupStateRef.current = next;
     setGroups(next.groups);
     setMembers(next.members);
-    if (deletedActive) setActiveGroupId(null);
+  }, []);
+  /**
+   * Pending group writes are *intents*, not snapshots: the optimistic view is
+   * always the last server-confirmed state with the remaining intents replayed
+   * on top, and each request body is built the same way when it is dequeued.
+   * Dropping one failed intent therefore rolls back just that write.
+   */
+  const syncGroupState = useCallback(() => {
+    const optimistic = groupOpsRef.current.reduce(applyGroupOp, serverGroupStateRef.current);
+    applyGroupState(optimistic);
+    setActiveGroupId((id) => id && !optimistic.groups.some((group) => group.id === id) ? null : id);
+    // Only a group-list write locks the tab bar; label toggles stay clickable.
+    setGroupBusy(groupOpsRef.current.some((op) => op.kind !== "set-tags"));
+  }, [applyGroupState]);
+  /**
+   * Group writes are serialized instead of single-flight: a checkbox menu fires
+   * faster than the first request returns, and the old "drop while busy" guard
+   * silently discarded every toggle after the first.
+   */
+  const processGroupQueue = useCallback(async () => {
+    if (groupProcessingRef.current) return;
+    groupProcessingRef.current = true;
+    groupMutationRef.current = true;
+    groupRevisionRef.current++;
     try {
-      const response = await fetch(url, options);
-      if (response.status === 409) {
-        // Another browser changed the group list. Rebase on its state instead of
-        // overwriting it; the user can retry the edit from what is shown now.
-        const current = await response.json().catch(() => null) as ProjectGroups | null;
-        if (current?.groups) {
-          setGroups(current.groups);
-          setMembers(current.members ?? {});
-          setActiveGroupId((id) => id && !current.groups.some((group) => group.id === id) ? null : id);
+      while (groupOpsRef.current.length > 0) {
+        const op = groupOpsRef.current[0];
+        const request = groupRequestFor(serverGroupStateRef.current, op);
+        let failure: unknown = null;
+        let conflict = false;
+        try {
+          const response = await fetch(request.url, request.init);
+          if (response.status === 409) {
+            // Another browser changed the group list. Rebase on its state instead
+            // of overwriting it; the user can retry the edit from what is shown.
+            const current = await response.json().catch(() => null) as ProjectGroups | null;
+            if (current?.groups) serverGroupStateRef.current = { groups: current.groups, members: current.members ?? {} };
+            conflict = true;
+          } else if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+          } else {
+            const data = await response.json() as ProjectGroups;
+            serverGroupStateRef.current = { groups: data.groups, members: data.members };
+            setGroupError(null);
+          }
+        } catch (cause) {
+          failure = cause;
         }
-        setGroupError("sidebar.groupChangedElsewhere");
-        return;
+        groupOpsRef.current.shift();
+        if (conflict) setGroupError("sidebar.groupChangedElsewhere");
+        if (failure) {
+          setGroupError("sidebar.groupSaveFailed");
+          console.warn("Failed to update project groups", failure);
+          // A failed delete must not leave the user on 全部 while the group exists.
+          if (op.kind === "delete-group") {
+            const id = op.id;
+            setActiveGroupId((current) => current === null && serverGroupStateRef.current.groups.some((group) => group.id === id) ? id : current);
+          }
+        }
+        groupRevisionRef.current++;
+        syncGroupState();
       }
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json() as ProjectGroups;
-      setGroupError(null);
-      setGroups(data.groups);
-      setMembers(data.members);
-      setActiveGroupId((id) => id && !data.groups.some((group) => group.id === id) ? null : id);
-    } catch (cause) {
-      setGroups(previous.groups);
-      setMembers(previous.members);
-      if (deletedActive) setActiveGroupId((id) => id === null ? activeGroupId : id);
-      setGroupError("sidebar.groupSaveFailed");
-      console.warn("Failed to update project groups", cause);
     } finally {
-      groupRevisionRef.current++;
+      groupProcessingRef.current = false;
       groupMutationRef.current = false;
-      setGroupBusy(false);
+      groupRevisionRef.current++;
+      syncGroupState();
     }
-  }, [activeGroupId, groups, members]);
+  }, [syncGroupState]);
 
-  const putGroups = useCallback((nextGroups: ProjectGroup[]) => {
-    void mutateGroups({ groups: nextGroups, members }, "/api/project-groups", {
-      method: "PUT", headers: { "Content-Type": "application/json" },
-      // The server refuses a replace based on a list that changed meanwhile.
-      body: JSON.stringify({ groups: nextGroups, expectedGroupIds: groups.map((group) => group.id) }),
-    });
-  }, [groups, members, mutateGroups]);
+  const enqueueGroupOp = useCallback((op: GroupOp) => {
+    groupOpsRef.current.push(op);
+    groupRevisionRef.current++;
+    groupMutationRef.current = true;
+    syncGroupState();
+    void processGroupQueue();
+  }, [processGroupQueue, syncGroupState]);
+
+  const putGroups = useCallback((next: (groups: ProjectGroup[]) => ProjectGroup[]) => {
+    enqueueGroupOp({ kind: "replace-groups", next });
+  }, [enqueueGroupOp]);
   const createGroup = useCallback((name: string) => {
     if (groups.length >= MAX_PROJECT_GROUPS) return;
-    putGroups([...groups, { id: nextGroupId(groups), name, order: groups.length ? Math.max(...groups.map((group) => group.order)) + 1 : 0 }]);
-  }, [groups, putGroups]);
+    const base = groupStateRef.current.groups;
+    const group: ProjectGroup = {
+      id: nextGroupId(base),
+      name,
+      order: base.length ? Math.max(...base.map((existing) => existing.order)) + 1 : 0,
+    };
+    putGroups((current) => [...current, group]);
+  }, [groups.length, putGroups]);
   const renameGroup = useCallback((id: string, name: string) => {
-    putGroups(groups.map((group) => group.id === id ? { ...group, name } : group));
-  }, [groups, putGroups]);
+    putGroups((current) => current.map((group) => group.id === id ? { ...group, name } : group));
+  }, [putGroups]);
   const moveGroup = useCallback((id: string, direction: "left" | "right") => {
-    const next = [...sortedGroups];
-    const from = next.findIndex((group) => group.id === id);
-    const to = from + (direction === "left" ? -1 : 1);
-    if (from < 0 || to < 0 || to >= next.length) return;
-    const [moved] = next.splice(from, 1);
-    next.splice(to, 0, moved);
-    putGroups(next.map((group, order) => ({ ...group, order })));
-  }, [putGroups, sortedGroups]);
+    if (!reorderGroups(groupStateRef.current.groups, id, direction)) return;
+    putGroups((current) => reorderGroups(current, id, direction) ?? current);
+  }, [putGroups]);
   const deleteGroup = useCallback((id: string) => {
-    void mutateGroups(removeGroup(groups, members, id), `/api/project-groups?id=${encodeURIComponent(id)}`, { method: "DELETE" }, activeGroupId === id);
-  }, [activeGroupId, groups, members, mutateGroups]);
-  const assignProjectGroup = useCallback((path: string, groupId: string | null) => {
-    void mutateGroups({ groups, members: assignGroup(members, path, groupId) }, "/api/project-groups", {
-      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, groupId }),
+    enqueueGroupOp({ kind: "delete-group", id });
+  }, [enqueueGroupOp]);
+  const setProjectGroups = useCallback((path: string, groupIds: string[], closeMenu = false) => {
+    enqueueGroupOp({ kind: "set-tags", path, next: () => groupIds });
+    if (closeMenu) setMenuProject(null);
+  }, [enqueueGroupOp]);
+  const toggleProjectGroup = useCallback((path: string, groupId: string) => {
+    enqueueGroupOp({
+      kind: "set-tags",
+      path,
+      next: (ids) => ids.includes(groupId) ? ids.filter((id) => id !== groupId) : [...ids, groupId],
     });
-    setMenuProject(null);
-  }, [groups, members, mutateGroups]);
+  }, [enqueueGroupOp]);
 
   const saveProjects = useCallback(async (next: ProjectPreference[], mutation: object) => {
     setPreferences(next);
@@ -1197,6 +1327,7 @@ export function CodexSidebar({
                 <div className="codex-recent-project-heading" data-compact={plan.compact ? "true" : undefined} title={project.path}>
                   <FolderIcon />
                   <span className="codex-recent-project-name">{projectLabel}</span>
+                  {recentLabelMode !== "hidden" && <ProjectTagChips tags={projectTagGroups(sortedGroups, members, project.path)} />}
                 </div>
               )}
               {projectSessions.map((session) => (
@@ -1355,6 +1486,7 @@ export function CodexSidebar({
                     <Chevron open={open} />
                     <FolderIcon />
                     <span className="codex-project-name">{project.name ?? projectName(project.path)}</span>
+                    <ProjectTagChips tags={projectTagGroups(sortedGroups, members, project.path)} />
                     {project.pinned && (
                       <span className="codex-project-pin" title={t("sidebar.pinned")}>
                         <Pin size={12} aria-hidden="true" />
@@ -1558,13 +1690,19 @@ export function CodexSidebar({
           >
             <div role="group" aria-label={t("sidebar.groupMenu")} style={{ maxHeight: "40vh", overflowY: "auto" }}>
               <div>{t("sidebar.groupMenu")}</div>
-              {[{ id: null, name: t("sidebar.groupUngrouped") }, ...sortedGroups].map((group) => (
-                <button key={group.id ?? "__ungrouped"} type="button" role="menuitemradio"
-                  aria-checked={groupIdFor(members, project.path) === group.id} disabled={groupBusy}
-                  onClick={() => assignProjectGroup(project.path, group.id)}>
-                  <span aria-hidden="true">{groupIdFor(members, project.path) === group.id ? "✓" : "　"}</span>{group.name}
-                </button>
-              ))}
+              {sortedGroups.map((group) => {
+                const checked = isInGroup(members, project.path, group.id);
+                return (
+                  <button key={group.id} type="button" role="menuitemcheckbox" aria-checked={checked}
+                    onClick={() => toggleProjectGroup(project.path, group.id)}>
+                    <span aria-hidden="true">{checked ? "✓" : "　"}</span>{group.name}
+                  </button>
+                );
+              })}
+              <button type="button" role="menuitem" disabled={groupIdsFor(members, project.path).length === 0}
+                onClick={() => setProjectGroups(project.path, [], true)}>
+                <span aria-hidden="true">{"　"}</span>{t("sidebar.groupClear")}
+              </button>
             </div>
             <button type="button" role="menuitem" onClick={() => { updateProject(project.path, { pinned: !project.pinned }); setMenuProject(null); }}>{project.pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}{project.pinned ? t("sidebar.unpin") : t("sidebar.pin")}</button>
             <button type="button" role="menuitem" onClick={() => { moveProject(project.path, -1); setMenuProject(null); }}><ArrowUp size={14} aria-hidden="true" />{t("sidebar.moveUp")}</button>
