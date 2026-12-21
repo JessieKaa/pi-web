@@ -1,5 +1,5 @@
 /**
- * Shared safe route matrix for the 53 TanStack API adapters.
+ * Shared safe route matrix for the 58 TanStack API adapters.
  *
  * Used identically by standalone and installed-package smoke runs. Never
  * mutates user state: write endpoints are probed with invalid bodies
@@ -133,6 +133,7 @@ export async function smokeAllRoutes({ origin, authHeaders = {} }) {
     }
     await probe("GET", `/api/sessions/${FAKE_ID}/export`, [404]);
     await probe("POST", `/api/sessions/${FAKE_ID}/auto-name`, [404]);
+    await probe("POST", `/api/sessions/${FAKE_ID}/duplicate`, [404]);
     await probe("GET", `/api/sessions/${sid}/entries/nonexistent/thinking`, [400, 404]);
     await probe("GET", `/api/sessions/${sid}/entries/nonexistent/tool-result`, [404]);
     await probe("GET", `/api/agent/${FAKE_ID}`, [200, 404]);

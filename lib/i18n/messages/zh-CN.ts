@@ -317,6 +317,8 @@ export const zhCNLocale: LocalePlugin = {
     "sidebar.newActivity": "有新活动",
     "sidebar.newSessionActivity": "会话有新活动",
     "sidebar.rename": "重命名",
+    "sidebar.duplicateSession": "复制会话",
+    "sidebar.duplicateRunning": "会话运行中，结束后才能复制",
     "sidebar.delete": "删除",
     "sidebar.deleteWithShiftClick": "删除（按住 Shift 点击可跳过确认）",
     "sidebar.expandForks": "展开分叉",

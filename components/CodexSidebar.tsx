@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArrowDown, ArrowUp, ChevronRight, ChevronsUp, Ellipsis, Folder, FolderPlus, ListMinus, LoaderCircle, MessageSquare, PanelLeft, Pencil, Pin, PinOff, Plus, RefreshCw, Search, Star, StarOff, Tags, Trash2, X } from "lucide-react";
+import { Archive, ArrowDown, ArrowUp, ChevronRight, ChevronsUp, Copy, Ellipsis, Folder, FolderPlus, ListMinus, LoaderCircle, MessageSquare, PanelLeft, Pencil, Pin, PinOff, Plus, RefreshCw, Search, Star, StarOff, Tags, Trash2, X } from "lucide-react";
 import { useI18n } from "@/hooks/useI18n";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import { sessionIdsToArchive } from "@/lib/sidebar-archive-all";
@@ -840,6 +840,18 @@ export function CodexSidebar({
     onSelectSession(session);
   }, [onSelectSession]);
 
+  // The copy lands as a sibling file in the same project; open it right away so
+  // "duplicate" reads as "give me a copy to continue in".
+  const selectDuplicatedSession = useCallback((session: SessionInfo) => {
+    setCollapsed((current) => {
+      if (!current.has(session.cwd)) return current;
+      const next = new Set(current);
+      next.delete(session.cwd);
+      return next;
+    });
+    selectSession(session);
+  }, [selectSession]);
+
   const toggleStarred = useCallback((sessionId: string) => {
     onSetStarred(sessionId, !starredIds.has(sessionId));
   }, [onSetStarred, starredIds]);
@@ -1352,6 +1364,7 @@ export function CodexSidebar({
                   relativeTime={formatRelativeTime(session.modified, locale)}
                   onSelect={() => selectSession(session)}
                   onChanged={() => void loadData(false)}
+                  onDuplicated={selectDuplicatedSession}
                   onDeleted={() => {
                     setHiddenRecentAt((current) => {
                       if (!current.has(session.id)) return current;
@@ -1535,6 +1548,7 @@ export function CodexSidebar({
                         onToggleStar={() => toggleStarred(session.id)}
                         onSelect={() => selectSession(session)}
                         onChanged={() => void loadData(false)}
+                        onDuplicated={selectDuplicatedSession}
                         onDeleted={() => {
                           setHiddenRecentAt((current) => {
                             if (!current.has(session.id)) return current;
@@ -1619,6 +1633,7 @@ export function CodexSidebar({
               onToggleStar={() => toggleStarred(session.id)}
               onSelect={() => selectSession(session)}
               onChanged={() => void loadData(false)}
+              onDuplicated={selectDuplicatedSession}
               onDeleted={() => {
                 if (starredIds.has(session.id)) onSetStarred(session.id, false);
                 if (pinnedRecentIds.has(session.id)) onSetPinnedRecent(session.id, false);
@@ -1797,7 +1812,7 @@ export function CodexSidebar({
   );
 }
 
-function SessionRow({ session, selected, running, unread, attention, variant = "nested", projectPrefix, projectPath, pinned, starred, onTogglePinned, onToggleStar, onRemoveFromRecent, relativeTime, onSelect, onChanged, onDeleted, onArchive }: {
+function SessionRow({ session, selected, running, unread, attention, variant = "nested", projectPrefix, projectPath, pinned, starred, onTogglePinned, onToggleStar, onRemoveFromRecent, relativeTime, onSelect, onChanged, onDeleted, onArchive, onDuplicated }: {
   session: SessionInfo;
   selected: boolean;
   running: boolean;
@@ -1816,12 +1831,15 @@ function SessionRow({ session, selected, running, unread, attention, variant = "
   onChanged: () => void;
   onDeleted: () => void;
   onArchive: () => void;
+  onDuplicated?: (session: SessionInfo) => void;
 }) {
   const { t } = useI18n();
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [duplicating, setDuplicating] = useState(false);
+  // Shared by the destructive row actions (delete, duplicate); both report here.
+  const [rowError, setRowError] = useState<string | null>(null);
   const [value, setValue] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -1864,15 +1882,34 @@ function SessionRow({ session, selected, running, unread, attention, variant = "
   const remove = async () => {
     if (deleting) return;
     setDeleting(true);
-    setDeleteError(null);
+    setRowError(null);
     try {
       const response = await fetch(`/api/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       onDeleted();
     } catch (cause) {
-      setDeleteError(cause instanceof Error ? cause.message : String(cause));
+      setRowError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setDeleting(false);
+    }
+  };
+
+  /** Copy the whole session file into a new independent session and open it. */
+  const duplicate = async () => {
+    if (duplicating) return;
+    setDuplicating(true);
+    setRowError(null);
+    try {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(session.id)}/duplicate`, { method: "POST" });
+      const body = await response.json().catch(() => null) as { session?: SessionInfo | null; error?: string } | null;
+      if (!response.ok) throw new Error(body?.error ?? `HTTP ${response.status}`);
+      if (!body?.session) throw new Error("Duplicated session is missing from the catalogue");
+      onChanged();
+      onDuplicated?.(body.session);
+    } catch (cause) {
+      setRowError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setDuplicating(false);
     }
   };
 
@@ -1893,7 +1930,7 @@ function SessionRow({ session, selected, running, unread, attention, variant = "
     if (!handled) {
       setMenuPos({
         left: Math.max(8, Math.min(window.innerWidth - 180, event.clientX)),
-        top: Math.max(8, Math.min(window.innerHeight - (isRecent ? 192 : 138), event.clientY)),
+        top: Math.max(8, Math.min(window.innerHeight - (isRecent ? 232 : 178), event.clientY)),
       });
     }
   };
@@ -1957,7 +1994,7 @@ function SessionRow({ session, selected, running, unread, attention, variant = "
             const rect = event.currentTarget.getBoundingClientRect();
             setMenuPos((current) => current ? null : {
               left: Math.max(8, Math.min(window.innerWidth - 180, rect.right - 172)),
-              top: Math.max(8, Math.min(window.innerHeight - (isRecent ? 192 : 138), rect.bottom + 2)),
+              top: Math.max(8, Math.min(window.innerHeight - (isRecent ? 232 : 178), rect.bottom + 2)),
             });
           }}>
             <Ellipsis size={14} aria-hidden="true" />
@@ -1971,13 +2008,20 @@ function SessionRow({ session, selected, running, unread, attention, variant = "
                 <button type="button" role="menuitem" onClick={() => { setMenuPos(null); onToggleStar(); }}>{starred ? <StarOff size={14} aria-hidden="true" /> : <Star size={14} aria-hidden="true" />}{starred ? t("sidebar.unstar") : t("sidebar.star")}</button>
               )}
               {!session.transient && <button type="button" role="menuitem" onClick={() => { setValue(title); setRenaming(true); setMenuPos(null); }}><Pencil size={14} aria-hidden="true" />{t("sidebar.rename")}</button>}
+              {!session.transient && (
+                <button type="button" role="menuitem" disabled={running || duplicating}
+                  title={running ? t("sidebar.duplicateRunning") : undefined}
+                  onClick={() => { setMenuPos(null); void duplicate(); }}>
+                  <Copy size={14} aria-hidden="true" />{t("sidebar.duplicateSession")}
+                </button>
+              )}
               {isRecent && onRemoveFromRecent && (
                 <button type="button" role="menuitem" onClick={() => { setMenuPos(null); onRemoveFromRecent(); }}><ListMinus size={14} aria-hidden="true" />{t("sidebar.removeFromRecent")}</button>
               )}
               {!session.transient && (
                 <>
                   <button type="button" role="menuitem" onClick={() => { setMenuPos(null); onArchive(); }}><Archive size={14} aria-hidden="true" />{t("sidebar.archiveSession")}</button>
-                  <button type="button" role="menuitem" className="danger" onClick={() => { setMenuPos(null); setDeleteError(null); void remove(); }}><Trash2 size={14} aria-hidden="true" />{t("sidebar.delete")}</button>
+                  <button type="button" role="menuitem" className="danger" onClick={() => { setMenuPos(null); setRowError(null); void remove(); }}><Trash2 size={14} aria-hidden="true" />{t("sidebar.delete")}</button>
                 </>
               )}
             </div>,
@@ -1986,7 +2030,7 @@ function SessionRow({ session, selected, running, unread, attention, variant = "
         </div>
       )}
     </div>
-    {deleteError && <div role="alert" className="codex-row-error">{deleteError}</div>}
+    {rowError && <div role="alert" className="codex-row-error">{rowError}</div>}
     </>
   );
 }

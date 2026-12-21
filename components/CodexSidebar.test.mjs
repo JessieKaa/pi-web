@@ -111,7 +111,7 @@ test("project sorting supports drag and keyboard-accessible menu actions", () =>
 
 test("session delete skips the confirmation dialog and reports errors inline", () => {
   assert.doesNotMatch(sidebar, /deleteConfirmationOpen/);
-  assert.match(sidebar, /setDeleteError\(null\); void remove\(\)/);
+  assert.match(sidebar, /setRowError\(null\); void remove\(\)/);
   assert.match(sidebar, /className="codex-row-error"/);
   assert.match(sidebar, /role="alert"/);
   assert.match(styles, /\.codex-row-error \{[^}]*color: var\(--error\)/);
@@ -556,4 +556,19 @@ test("project rows and recent headings show up to two group labels plus an overf
   assert.match(dots, /for \(const id of groupIdsFor\(members, project\.path\)\)/);
   assert.match(styles, /\.codex-project-tags \{/);
   assert.match(styles, /\.codex-project-tag\[data-overflow="true"\]/);
+});
+
+test("duplicating a session opens the copy and blocks it while the session runs", async () => {
+  assert.match(sidebar, /fetch\(`\/api\/sessions\/\$\{encodeURIComponent\(session\.id\)\}\/duplicate`, \{ method: "POST" \}\)/);
+  assert.match(sidebar, /if \(!body\?\.session\) throw new Error\("Duplicated session is missing from the catalogue"\)/);
+  assert.match(sidebar, /onChanged\(\);\s*onDuplicated\?\.\(body\.session\)/);
+  assert.match(sidebar, /disabled=\{running \|\| duplicating\}/);
+  assert.match(sidebar, /title=\{running \? t\("sidebar\.duplicateRunning"\) : undefined\}/);
+  // Selecting the copy must expand its project and switch to it.
+  assert.match(sidebar, /const selectDuplicatedSession = useCallback\(\(session: SessionInfo\) => \{[\s\S]*?next\.delete\(session\.cwd\)[\s\S]*?selectSession\(session\);/);
+  assert.equal([...sidebar.matchAll(/onDuplicated=\{selectDuplicatedSession\}/g)].length, 3, "recent, project tree and starred rows all wire it");
+  const locales = await Promise.all(["en", "zh-CN"].map((locale) => readFile(new URL(`../lib/i18n/messages/${locale}.ts`, import.meta.url), "utf8")));
+  for (const source of locales) {
+    for (const key of ["sidebar.duplicateSession", "sidebar.duplicateRunning"]) assert.ok(source.includes(`"${key}"`));
+  }
 });

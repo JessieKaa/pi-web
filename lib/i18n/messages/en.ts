@@ -317,6 +317,8 @@ export const enLocale: LocalePlugin = {
     "sidebar.newActivity": "New activity",
     "sidebar.newSessionActivity": "New session activity",
     "sidebar.rename": "Rename",
+    "sidebar.duplicateSession": "Duplicate session",
+    "sidebar.duplicateRunning": "Stop the run before duplicating",
     "sidebar.delete": "Delete",
     "sidebar.expandForks": "Expand forks",
     "sidebar.collapseForks": "Collapse forks",

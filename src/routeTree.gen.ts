@@ -63,6 +63,7 @@ import { Route as ApiAuthLogoutProviderRouteImport } from './routes/api/auth/log
 import { Route as ApiProvidersProviderUsageRouteImport } from './routes/api/providers/$provider/usage'
 import { Route as ApiSessionsIdAutoNameRouteImport } from './routes/api/sessions/$id/auto-name'
 import { Route as ApiSessionsIdContextRouteImport } from './routes/api/sessions/$id/context'
+import { Route as ApiSessionsIdDuplicateRouteImport } from './routes/api/sessions/$id/duplicate'
 import { Route as ApiSessionsIdExportRouteImport } from './routes/api/sessions/$id/export'
 import { Route as ApiSessionsIdStateRouteImport } from './routes/api/sessions/$id/state'
 import { Route as ApiSessionsIdEntriesEntryIdThinkingRouteImport } from './routes/api/sessions/$id/entries/$entryId/thinking'
@@ -340,6 +341,11 @@ const ApiSessionsIdContextRoute = ApiSessionsIdContextRouteImport.update({
   path: '/context',
   getParentRoute: () => ApiSessionsIdRoute,
 } as any)
+const ApiSessionsIdDuplicateRoute = ApiSessionsIdDuplicateRouteImport.update({
+  id: '/duplicate',
+  path: '/duplicate',
+  getParentRoute: () => ApiSessionsIdRoute,
+} as any)
 const ApiSessionsIdExportRoute = ApiSessionsIdExportRouteImport.update({
   id: '/export',
   path: '/export',
@@ -418,6 +424,7 @@ export interface FileRoutesByFullPath {
   '/api/providers/$provider/usage': typeof ApiProvidersProviderUsageRoute
   '/api/sessions/$id/auto-name': typeof ApiSessionsIdAutoNameRoute
   '/api/sessions/$id/context': typeof ApiSessionsIdContextRoute
+  '/api/sessions/$id/duplicate': typeof ApiSessionsIdDuplicateRoute
   '/api/sessions/$id/export': typeof ApiSessionsIdExportRoute
   '/api/sessions/$id/state': typeof ApiSessionsIdStateRoute
   '/api/sessions/$id/entries/$entryId/thinking': typeof ApiSessionsIdEntriesEntryIdThinkingRoute
@@ -478,6 +485,7 @@ export interface FileRoutesByTo {
   '/api/providers/$provider/usage': typeof ApiProvidersProviderUsageRoute
   '/api/sessions/$id/auto-name': typeof ApiSessionsIdAutoNameRoute
   '/api/sessions/$id/context': typeof ApiSessionsIdContextRoute
+  '/api/sessions/$id/duplicate': typeof ApiSessionsIdDuplicateRoute
   '/api/sessions/$id/export': typeof ApiSessionsIdExportRoute
   '/api/sessions/$id/state': typeof ApiSessionsIdStateRoute
   '/api/sessions/$id/entries/$entryId/thinking': typeof ApiSessionsIdEntriesEntryIdThinkingRoute
@@ -539,6 +547,7 @@ export interface FileRoutesById {
   '/api/providers/$provider/usage': typeof ApiProvidersProviderUsageRoute
   '/api/sessions/$id/auto-name': typeof ApiSessionsIdAutoNameRoute
   '/api/sessions/$id/context': typeof ApiSessionsIdContextRoute
+  '/api/sessions/$id/duplicate': typeof ApiSessionsIdDuplicateRoute
   '/api/sessions/$id/export': typeof ApiSessionsIdExportRoute
   '/api/sessions/$id/state': typeof ApiSessionsIdStateRoute
   '/api/sessions/$id/entries/$entryId/thinking': typeof ApiSessionsIdEntriesEntryIdThinkingRoute
@@ -601,6 +610,7 @@ export interface FileRouteTypes {
     | '/api/providers/$provider/usage'
     | '/api/sessions/$id/auto-name'
     | '/api/sessions/$id/context'
+    | '/api/sessions/$id/duplicate'
     | '/api/sessions/$id/export'
     | '/api/sessions/$id/state'
     | '/api/sessions/$id/entries/$entryId/thinking'
@@ -661,6 +671,7 @@ export interface FileRouteTypes {
     | '/api/providers/$provider/usage'
     | '/api/sessions/$id/auto-name'
     | '/api/sessions/$id/context'
+    | '/api/sessions/$id/duplicate'
     | '/api/sessions/$id/export'
     | '/api/sessions/$id/state'
     | '/api/sessions/$id/entries/$entryId/thinking'
@@ -721,6 +732,7 @@ export interface FileRouteTypes {
     | '/api/providers/$provider/usage'
     | '/api/sessions/$id/auto-name'
     | '/api/sessions/$id/context'
+    | '/api/sessions/$id/duplicate'
     | '/api/sessions/$id/export'
     | '/api/sessions/$id/state'
     | '/api/sessions/$id/entries/$entryId/thinking'
@@ -1149,6 +1161,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSessionsIdContextRouteImport
       parentRoute: typeof ApiSessionsIdRoute
     }
+    '/api/sessions/$id/duplicate': {
+      id: '/api/sessions/$id/duplicate'
+      path: '/duplicate'
+      fullPath: '/api/sessions/$id/duplicate'
+      preLoaderRoute: typeof ApiSessionsIdDuplicateRouteImport
+      parentRoute: typeof ApiSessionsIdRoute
+    }
     '/api/sessions/$id/export': {
       id: '/api/sessions/$id/export'
       path: '/export'
@@ -1211,6 +1230,7 @@ const ApiModelsConfigRouteWithChildren = ApiModelsConfigRoute._addFileChildren(
 interface ApiSessionsIdRouteChildren {
   ApiSessionsIdAutoNameRoute: typeof ApiSessionsIdAutoNameRoute
   ApiSessionsIdContextRoute: typeof ApiSessionsIdContextRoute
+  ApiSessionsIdDuplicateRoute: typeof ApiSessionsIdDuplicateRoute
   ApiSessionsIdExportRoute: typeof ApiSessionsIdExportRoute
   ApiSessionsIdStateRoute: typeof ApiSessionsIdStateRoute
   ApiSessionsIdEntriesEntryIdThinkingRoute: typeof ApiSessionsIdEntriesEntryIdThinkingRoute
@@ -1220,6 +1240,7 @@ interface ApiSessionsIdRouteChildren {
 const ApiSessionsIdRouteChildren: ApiSessionsIdRouteChildren = {
   ApiSessionsIdAutoNameRoute: ApiSessionsIdAutoNameRoute,
   ApiSessionsIdContextRoute: ApiSessionsIdContextRoute,
+  ApiSessionsIdDuplicateRoute: ApiSessionsIdDuplicateRoute,
   ApiSessionsIdExportRoute: ApiSessionsIdExportRoute,
   ApiSessionsIdStateRoute: ApiSessionsIdStateRoute,
   ApiSessionsIdEntriesEntryIdThinkingRoute:

@@ -38,7 +38,7 @@ test("async destructive worktree removal stays visible and disabled while pendin
 
 test("session deletion is an immediate async row action with inline error", () => {
   assert.match(sidebar, /const \[deleting, setDeleting\] = useState\(false\)/);
-  assert.match(sidebar, /const \[deleteError, setDeleteError\] = useState<string \| null>\(null\)/);
+  assert.match(sidebar, /const \[rowError, setRowError\] = useState<string \| null>\(null\)/);
   assert.match(sidebar, /ref=\{menuButtonRef\}/);
   assert.match(sidebar, /role="alert" className="codex-row-error"/);
 });

@@ -47,6 +47,7 @@ export const API_ROUTE_METHODS: Record<string, readonly string[]> = {
   "/api/remote-access": ["GET", "PUT"],
   "/api/sessions/$id/auto-name": ["POST"],
   "/api/sessions/$id/context": ["GET"],
+  "/api/sessions/$id/duplicate": ["POST"],
   "/api/sessions/$id/entries/$entryId/thinking": ["GET"],
   "/api/sessions/$id/entries/$entryId/tool-result": ["GET"],
   "/api/sessions/$id/export": ["GET"],

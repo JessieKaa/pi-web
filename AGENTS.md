@@ -44,6 +44,7 @@ app/api/
   sessions/route.ts               GET  list all sessions
   sessions/[id]/route.ts          GET/PATCH/DELETE session
   sessions/[id]/context/route.ts  GET ?leafId= — context for a specific leaf
+  sessions/[id]/duplicate/route.ts POST copy the whole session file into a new independent session
   sessions/[id]/export/route.ts   GET exported HTML for a session
   agent/new/route.ts              POST { cwd, message, toolNames?, provider?, modelId? }
   agent/[id]/route.ts             GET state | POST any command
@@ -241,6 +242,7 @@ Pi hardcodes its discovery list in `loadContextFileFromDir()` — `AGENTS.overri
 - Browser autoplay policy means sound must be unlocked from a user gesture; `ChatInput` calls the unlock hook from interactive controls, and `ChatWindow` plays the tone from `onAgentEnd`.
 
 ### Exported session HTML
+- `POST /api/sessions/[id]/duplicate` copies the **whole** `.jsonl` (every branch, label and the current leaf) into a sibling file with a fresh UUIDv7 via `SessionManager.forkFrom`, keeping `parentSession` as lineage metadata; the sidebar menu opens the copy immediately. Unlike the message-level `fork` it loses nothing outside the active path. It refuses a running session (409, an in-flight turn could hold unflushed entries) and a subagent session (409, the reserved `subagent-<agent>-<runId>[-n]` name encodes its parent/run identity).
 - `/api/sessions/[id]/export` delegates to pi's export helper, then patches recursive tree helpers in the generated HTML to iterative versions so very deep linear sessions do not overflow the browser call stack.
 
 ## Pi Session File Format
