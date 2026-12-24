@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { readRemoteAccessAllowedHosts } from "./remote-access-config";
 import { isValidBasicAuthorization, isWebPasswordEnabled } from "./web-auth";
+import { createSessionSetCookie, validateSessionCookie } from "./web-session";
 
 function normalizeHostname(value: string): string {
   const unbracketed = value.startsWith("[") && value.endsWith("]")
@@ -127,10 +128,18 @@ export function hasJsonContentType(request: Request): boolean {
     || Boolean(mediaType?.startsWith("application/") && mediaType.endsWith("+json"));
 }
 
-export function getRequestSecurityRejection(request: Request): Response | undefined {
+export type RequestSecurityResult = {
+  rejection?: Response;
+  setSessionCookie?: string;
+};
+
+export function getRequestSecurityResult(
+  request: Request,
+  options: { now?: number } = {},
+): RequestSecurityResult {
   const pathname = new URL(request.url).pathname;
   if (pathname !== "/" && pathname !== "/api" && !pathname.startsWith("/api/")) {
-    return undefined;
+    return {};
   }
   const isApiRequest = pathname === "/api" || pathname.startsWith("/api/");
   const isTrustedRequest = isApiRequest
@@ -138,23 +147,32 @@ export function getRequestSecurityRejection(request: Request): Response | undefi
     : isApiRequestHostAllowed(request);
 
   if (!isTrustedRequest) {
-    return isApiRequest
-      ? Response.json({ error: "Untrusted API request" }, { status: 403 })
-      : new Response("Untrusted request", { status: 403 });
+    return {
+      rejection: isApiRequest
+        ? Response.json({ error: "Untrusted API request" }, { status: 403 })
+        : new Response("Untrusted request", { status: 403 }),
+    };
   }
 
-  if (
-    isWebPasswordEnabled()
-    && !isValidBasicAuthorization(request.headers.get("authorization"))
-  ) {
-    return new Response("Authentication required", {
+  if (!isWebPasswordEnabled()) return {};
+  if (validateSessionCookie(request, options.now)) return {};
+
+  if (isValidBasicAuthorization(request.headers.get("authorization"))) {
+    const setSessionCookie = createSessionSetCookie(request, { now: options.now });
+    return setSessionCookie ? { setSessionCookie } : {};
+  }
+
+  return {
+    rejection: new Response("Authentication required", {
       status: 401,
       headers: {
         "Cache-Control": "no-store",
         "WWW-Authenticate": 'Basic realm="Pi Web", charset="UTF-8"',
       },
-    });
-  }
+    }),
+  };
+}
 
-  return undefined;
+export function getRequestSecurityRejection(request: Request): Response | undefined {
+  return getRequestSecurityResult(request).rejection;
 }
